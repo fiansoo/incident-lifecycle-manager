@@ -413,6 +413,101 @@ describe("UnavailabilityService", () => {
     });
   });
 
+  describe("findTeammatesAway", () => {
+    beforeEach(() => {
+      prisma.teamMember.findUnique.mockResolvedValue({
+        id: MEMBER_ID,
+      } as never);
+    });
+
+    it("throws NotFoundException when the requester isn't in the team", async () => {
+      prisma.teamMember.findUnique.mockResolvedValue(null);
+
+      await expect(service.findTeammatesAway(USER_ID, TEAM_ID)).rejects.toThrow(
+        NotFoundException
+      );
+      expect(prisma.teamMember.findUnique).toHaveBeenCalledWith({
+        where: { teamId: TEAM_ID, userId: USER_ID },
+        select: { id: true },
+      });
+      expect(prisma.teamMember.findMany).not.toHaveBeenCalled();
+    });
+
+    const active = {
+      status: "APPROVED",
+      endDate: { gte: NOW },
+    };
+
+    it("returns the away teammates with their approved, unexpired windows", async () => {
+      const away = [
+        {
+          user: {
+            firstName: "Ada",
+            lastName: "Lovelace",
+            specialty: "Backend",
+          },
+          unavailabilities: [
+            {
+              startDate: new Date("2026-01-20T00:00:00.000Z"),
+              endDate: new Date("2026-01-22T23:59:59.999Z"),
+            },
+          ],
+        },
+      ];
+      prisma.teamMember.findMany.mockResolvedValue(away as never);
+
+      await expect(
+        service.findTeammatesAway(USER_ID, TEAM_ID)
+      ).resolves.toEqual(away);
+    });
+
+    it("returns an empty list when nobody is away", async () => {
+      prisma.teamMember.findMany.mockResolvedValue([]);
+
+      await expect(
+        service.findTeammatesAway(USER_ID, TEAM_ID)
+      ).resolves.toEqual([]);
+    });
+
+    it("excludes the requester and applies the same filter to members and windows", async () => {
+      prisma.teamMember.findMany.mockResolvedValue([]);
+
+      await service.findTeammatesAway(USER_ID, TEAM_ID);
+
+      expect(prisma.teamMember.findMany).toHaveBeenCalledWith({
+        where: {
+          teamId: TEAM_ID,
+          NOT: { userId: USER_ID },
+          unavailabilities: { some: active },
+        },
+        select: {
+          user: {
+            select: { firstName: true, lastName: true, specialty: true },
+          },
+          unavailabilities: {
+            where: active,
+            select: { startDate: true, endDate: true },
+            orderBy: { startDate: "asc" },
+          },
+        },
+      });
+    });
+
+    it("never selects the reason or status", async () => {
+      prisma.teamMember.findMany.mockResolvedValue([]);
+
+      await service.findTeammatesAway(USER_ID, TEAM_ID);
+
+      const [{ select }] = prisma.teamMember.findMany.mock.calls[0] as [
+        { select: { unavailabilities: { select: object } } },
+      ];
+      expect(Object.keys(select.unavailabilities.select)).toEqual([
+        "startDate",
+        "endDate",
+      ]);
+    });
+  });
+
   describe("findAllForOwner", () => {
     it("returns unavailabilities across all of the owner's teams", async () => {
       const rows = [makeUnavailability()];
@@ -462,6 +557,7 @@ describe("UnavailabilityService", () => {
       prisma.unavailability.findUnique.mockResolvedValue(
         makeUnavailability() as never
       );
+      prisma.unavailability.updateMany.mockResolvedValue({ count: 1 });
     });
 
     it(`sets a pending unavailability to ${target}`, async () => {
@@ -470,10 +566,21 @@ describe("UnavailabilityService", () => {
       expect(prisma.unavailability.findUnique).toHaveBeenCalledWith({
         where: { id: UNAVAILABILITY_ID, memberId: MEMBER_ID },
       });
-      expect(prisma.unavailability.update).toHaveBeenCalledWith({
-        where: { id: UNAVAILABILITY_ID, memberId: MEMBER_ID },
+      expect(prisma.unavailability.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: UNAVAILABILITY_ID,
+          memberId: MEMBER_ID,
+          status: "PENDING",
+        },
         data: { status: target },
       });
+    });
+
+    it("throws BadRequestException when another request changed the status first", async () => {
+      // passed the pending check, but a concurrent approve/reject won the update
+      prisma.unavailability.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(run()).rejects.toThrow(BadRequestException);
     });
 
     it("throws NotFoundException when the requester doesn't own the team", async () => {
@@ -482,7 +589,7 @@ describe("UnavailabilityService", () => {
       );
 
       await expect(run()).rejects.toThrow(NotFoundException);
-      expect(prisma.unavailability.update).not.toHaveBeenCalled();
+      expect(prisma.unavailability.updateMany).not.toHaveBeenCalled();
     });
 
     it("throws NotFoundException when the member isn't in the team", async () => {
@@ -505,7 +612,7 @@ describe("UnavailabilityService", () => {
         );
 
         await expect(run()).rejects.toThrow(BadRequestException);
-        expect(prisma.unavailability.update).not.toHaveBeenCalled();
+        expect(prisma.unavailability.updateMany).not.toHaveBeenCalled();
       }
     );
   });
