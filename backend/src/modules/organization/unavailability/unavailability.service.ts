@@ -40,6 +40,17 @@ export class UnavailabilityService {
     return team;
   }
 
+  private async requireTeamMembership(teamId: string, userId: string) {
+    const membership = await this.prisma.teamMember.findUnique({
+      where: { teamId, userId },
+      select: { id: true },
+    });
+
+    if (!membership) {
+      throw new NotFoundException("Team doesn't exist");
+    }
+  }
+
   private assertSelfOrOwner(
     targetMember: TeamMember & { team: Team },
     requesterId: string
@@ -189,7 +200,7 @@ export class UnavailabilityService {
       where: {
         id: unavailabilityId,
         memberId,
-        status: "PENDING",
+        status: UnavailabilityStatus.PENDING,
       },
     });
     if (result.count === 0) {
@@ -271,6 +282,31 @@ export class UnavailabilityService {
       }
       throw error;
     }
+  }
+
+  async findTeammatesAway(requesterId: string, teamId: string) {
+    await this.requireTeamMembership(teamId, requesterId);
+
+    const active = {
+      status: UnavailabilityStatus.APPROVED,
+      endDate: { gte: new Date() },
+    } as const;
+
+    return this.prisma.teamMember.findMany({
+      where: {
+        teamId,
+        NOT: { userId: requesterId },
+        unavailabilities: { some: active },
+      },
+      select: {
+        user: { select: { firstName: true, lastName: true, specialty: true } },
+        unavailabilities: {
+          where: active,
+          select: { startDate: true, endDate: true },
+          orderBy: { startDate: "asc" },
+        },
+      },
+    });
   }
 
   async findAllForOwner(
@@ -356,25 +392,28 @@ export class UnavailabilityService {
       throw new NotFoundException("Unavailability not found");
     }
 
-    if (unavailability.status === "APPROVED") {
-      throw new BadRequestException("Unavailability is already approved");
-    }
-    if (unavailability.status === "REJECTED") {
-      throw new BadRequestException("Cannot approve a rejected unavailability");
-    }
-    if (unavailability.status === "EXPIRED") {
-      throw new BadRequestException("Cannot approve an expired unavailability");
+    if (unavailability.status !== UnavailabilityStatus.PENDING) {
+      throw new BadRequestException(
+        "Cannot approve a non pending unavailability"
+      );
     }
 
-    await this.prisma.unavailability.update({
+    const result = await this.prisma.unavailability.updateMany({
       where: {
         id: unavailabilityId,
+        status: UnavailabilityStatus.PENDING,
         memberId,
       },
       data: {
-        status: "APPROVED",
+        status: UnavailabilityStatus.APPROVED,
       },
     });
+
+    if (result.count === 0) {
+      throw new BadRequestException(
+        "Cannot approve a non pending unavailability"
+      );
+    }
   }
 
   async reject(
@@ -403,25 +442,28 @@ export class UnavailabilityService {
       throw new NotFoundException("Unavailability not found");
     }
 
-    if (unavailability.status === "APPROVED") {
-      throw new BadRequestException("Cannot reject an approved unavailability");
-    }
-    if (unavailability.status === "REJECTED") {
-      throw new BadRequestException("Unavailability is already rejected");
-    }
-    if (unavailability.status === "EXPIRED") {
-      throw new BadRequestException("Cannot reject an expired unavailability");
+    if (unavailability.status !== UnavailabilityStatus.PENDING) {
+      throw new BadRequestException(
+        "Cannot reject a non pending unavailability"
+      );
     }
 
-    await this.prisma.unavailability.update({
+    const result = await this.prisma.unavailability.updateMany({
       where: {
         id: unavailabilityId,
+        status: UnavailabilityStatus.PENDING,
         memberId,
       },
       data: {
-        status: "REJECTED",
+        status: UnavailabilityStatus.REJECTED,
       },
     });
+
+    if (result.count === 0) {
+      throw new BadRequestException(
+        "Cannot reject a non pending unavailability"
+      );
+    }
   }
 
   @Cron(CronExpression.EVERY_5_MINUTES)
@@ -430,13 +472,13 @@ export class UnavailabilityService {
 
     await this.prisma.unavailability.updateMany({
       where: {
-        status: "PENDING",
+        status: UnavailabilityStatus.PENDING,
         endDate: {
           lt: now,
         },
       },
       data: {
-        status: "EXPIRED",
+        status: UnavailabilityStatus.EXPIRED,
       },
     });
   }

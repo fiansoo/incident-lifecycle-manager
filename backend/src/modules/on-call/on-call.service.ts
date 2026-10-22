@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from "@nestjs/common";
 import { Cron, CronExpression } from "@nestjs/schedule";
 import { PrismaService } from "@/common/prisma/prisma.service";
 import { INCIDENT_STATUS } from "../incidents/constants";
+import { UnavailabilityStatus } from "@/generated/prisma/enums";
 
 @Injectable()
 export class OnCallService {
@@ -33,7 +34,7 @@ export class OnCallService {
               where: {
                 startDate: { lte: now },
                 endDate: { gte: now },
-                status: "APPROVED",
+                status: UnavailabilityStatus.APPROVED,
               },
             },
           },
@@ -114,7 +115,7 @@ export class OnCallService {
                   where: {
                     startDate: { lte: now },
                     endDate: { gte: now },
-                    status: "APPROVED",
+                    status: UnavailabilityStatus.APPROVED,
                   },
                 },
               },
@@ -194,8 +195,8 @@ export class OnCallService {
             escalationTimeoutMinutes: team.escalationTimeoutMinutes,
           },
           position: "SECONDARY",
-          startsAt: this.addDays(baseDate, team.rotationPeriodDays),
-          endsAt: this.addDays(baseDate, team.rotationPeriodDays * 2),
+          startsAt: baseDate,
+          endsAt: this.addDays(baseDate, team.rotationPeriodDays),
           incidents: {
             totalAssignedIncidents,
             totalUnacknowledgedIncidents,
@@ -209,14 +210,16 @@ export class OnCallService {
     };
   }
 
-  async getUpcomingRotations(ownerId: string, teamId: string) {
+  async getUpcomingRotations(requesterId: string, teamId: string) {
     const now = new Date();
+
     const team = await this.prisma.team.findUnique({
-      where: { id: teamId, ownerId },
+      where: { id: teamId },
       include: {
         teamMembers: {
           orderBy: { joinedAt: "asc" },
           select: {
+            userId: true,
             user: {
               select: {
                 id: true,
@@ -230,7 +233,7 @@ export class OnCallService {
             unavailabilities: {
               where: {
                 endDate: { gte: now },
-                status: "APPROVED",
+                status: UnavailabilityStatus.APPROVED,
               },
             },
           },
@@ -238,7 +241,11 @@ export class OnCallService {
       },
     });
 
-    if (!team) {
+    const isOwner = team?.ownerId === requesterId;
+    if (
+      !team ||
+      !(isOwner || team.teamMembers.some((m) => m.userId === requesterId))
+    ) {
       throw new NotFoundException("Team doesn't exist");
     }
 
@@ -252,23 +259,44 @@ export class OnCallService {
       Math.max(team.lastRotatedAt.getTime(), team.rotationStartDate.getTime())
     );
     type User = (typeof members)[0]["user"];
-    const upcomingRotations: (User & { startDate: Date; endDate: Date })[] = [];
+    const upcomingRotations: {
+      user: Omit<User, "id" | "email" | "role"> &
+        Partial<Pick<User, "id" | "email" | "role">>;
+      shift: { startDate: Date; endDate: Date };
+    }[] = [];
 
     // start from 1 to skip the current on-call engineer
     for (let i = 1; i < totalMembers && upcomingRotations.length < 5; i++) {
-      const member = members[(team.currentRotationIndex + i) % totalMembers];
-
       const startDate = this.addDays(baseTime, team.rotationPeriodDays * i);
       const endDate = this.addDays(startDate, team.rotationPeriodDays);
+      type Member = (typeof members)[0];
+      const isFree = (m: Member) =>
+        !m.unavailabilities.some(
+          (u) => u.startDate < endDate && u.endDate > startDate
+        );
 
-      // available only if no approved leave overlaps their own slot
-      const isAvailable = !member.unavailabilities.some(
-        (u) => u.startDate < endDate && u.endDate > startDate
-      );
-
-      if (isAvailable) {
-        upcomingRotations.push({ ...member.user, startDate, endDate });
+      // the scheduled member, or the next available one covering for them
+      let cover: Member | undefined;
+      for (let j = 0; j < totalMembers && !cover; j++) {
+        const candidate =
+          members[(team.currentRotationIndex + i + j) % totalMembers];
+        if (isFree(candidate)) {
+          cover = candidate;
+        }
       }
+
+      // everyone is away for this slot
+      if (!cover) {
+        continue;
+      }
+
+      // teammates only get the public fields
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { id, email, role, ...publicUser } = cover.user;
+      upcomingRotations.push({
+        user: isOwner ? cover.user : publicUser,
+        shift: { startDate, endDate },
+      });
     }
 
     return upcomingRotations;
@@ -323,9 +351,12 @@ export class OnCallService {
           where: {
             id: team.id,
             lastRotatedAt: team.lastRotatedAt,
+            currentRotationIndex: team.currentRotationIndex,
           },
           data: {
-            lastRotatedAt: now,
+            lastRotatedAt: new Date(
+              baseTime + team.rotationPeriodDays * 24 * 60 * 60 * 1000
+            ),
             currentRotationIndex: incomingIndex,
           },
         });
