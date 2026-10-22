@@ -89,6 +89,9 @@ jobs:
           context: ./backend
           push: ${{ github.event_name == 'push' }}
           tags: ${{ vars.DOCKER_USERNAME }}/incident-backend:${{ github.sha }}
+          build-args: |
+            VITE_API_URL=${{ vars.VITE_API_URL }}
+            VITE_APP_NAME=${{ vars.VITE_APP_NAME }}
 
       - name: Build Frontend Image
         uses: docker/build-push-action@v7
