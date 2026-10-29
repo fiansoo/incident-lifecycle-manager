@@ -4,18 +4,20 @@
   "metadata": {
     "name": "sufhrcg",
     "namespace": "default",
-    "uid": "287690ad-f35f-4cff-af5f-d15c184281bc",
-    "resourceVersion": "1793293503295008",
-    "generation": 15,
-    "creationTimestamp": "2026-10-29T14:35:56Z",
+    "uid": "17831ecd-1a0a-43a3-b72f-63ec8651714e",
+    "resourceVersion": "1793301755500017",
+    "generation": 1,
+    "creationTimestamp": "2026-10-29T19:22:35Z",
     "labels": {
-      "grafana.app/deprecatedInternalID": "3626671710679040"
+      "grafana.app/deprecatedInternalID": "3676756045737984"
     },
     "annotations": {
-      "grafana.app/createdBy": "user:ag2p5jhbvr8qof",
-      "grafana.app/saved-from-ui": "Grafana v13.2.2 (1bea008f7e)",
-      "grafana.app/updatedBy": "user:ag2p5jhbvr8qof",
-      "grafana.app/updatedTimestamp": "2026-10-29T17:05:03Z"
+      "grafana.app/createdBy": "access-policy:service",
+      "grafana.app/managedBy": "classic-file-provisioning",
+      "grafana.app/managerId": "default",
+      "grafana.app/sourceChecksum": "d527dfbc4de89fcf5803045eb6ede5a0",
+      "grafana.app/sourcePath": "/etc/grafana/dashboards/host-monitoring.json",
+      "grafana.app/sourceTimestamp": "1793301750000"
     }
   },
   "spec": {
