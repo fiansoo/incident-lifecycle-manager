@@ -22,6 +22,7 @@ import { MyUnavailabilities } from "@/features/my-unavailabilities";
 import { StatusPage } from "@/features/status";
 import { ProtectedRoute } from "./ProtectedRoute";
 import { RequireAuth } from "./RequireAuth";
+import { IncidentsDetails } from "@/features/incidents/pages";
 
 export default function AppRoutes() {
   return (
@@ -59,6 +60,10 @@ export default function AppRoutes() {
               element={<div>manage time-off</div>}
             />
             <Route path="/manager/incidents" element={<Incidents />} />
+            <Route
+              path="/manager/incidents/:id"
+              element={<IncidentsDetails />}
+            />
             <Route path="/manager/integrations" element={<Integrations />} />
             <Route path="/manager/delivery-log" element={<DeliveryLog />} />
           </Route>
@@ -67,6 +72,11 @@ export default function AppRoutes() {
         {/* Engineer only */}
         <Route element={<ProtectedRoute allowedRole="ENGINEER" />}>
           <Route element={<AppLayout />}>
+            <Route path="/engineer/incidents" element={<Incidents />} />
+            <Route
+              path="/engineer/incidents/:id"
+              element={<IncidentsDetails />}
+            />
             <Route path="/engineer/my-team" element={<MyTeam />} />
             <Route
               path="/engineer/my-unavailabilities"

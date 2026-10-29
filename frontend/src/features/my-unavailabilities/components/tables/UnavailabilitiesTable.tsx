@@ -6,7 +6,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
 import { useQuery } from "@tanstack/react-query";
 import { fetchMemberUnavailabilities } from "../../api/unavailability";
 import type { Membership, SortState } from "../../types";
@@ -16,9 +15,13 @@ import { ErrorUnavailabilitiesState } from "../error-states/ErrorUnavailabilitie
 import { RemoveUnavailabilityButton } from "../buttons/RemoveUnavailabilityButton";
 import { DEFAULT_LIMIT, unavailabilityKeys } from "../../constants";
 import { formatDuration } from "../../utils/time";
-import { useEffect } from "react";
 import type { UnavailabilityFilter, UnavailabilityStatus } from "@/types";
 import { TablePagination } from "@/components/TablePagination";
+import { usePreviousPageWhenEmpty } from "@/features/organization/shared/hooks";
+import { useState } from "react";
+import { ChevronsUpDown } from "lucide-react";
+import { format } from "date-fns";
+import { StatusDot } from "@/components/StatusDot";
 
 const statusVariant: Record<
   UnavailabilityStatus,
@@ -35,14 +38,17 @@ export function UnavailabilitiesTable({
   filter,
   page,
   setPage,
-  sort,
 }: {
   membership: Membership;
   filter: UnavailabilityFilter;
   page: number;
   setPage: React.Dispatch<React.SetStateAction<number>>;
-  sort: SortState;
 }) {
+  const [sort, setSort] = useState<SortState>({
+    field: "createdAt",
+    order: "desc",
+  });
+
   const { data, isPending, isError, refetch } = useQuery({
     queryKey: unavailabilityKeys.detail({
       teamId: membership.team.id,
@@ -69,11 +75,7 @@ export function UnavailabilitiesTable({
   const unavailabilities = data?.data;
   const totalUnavailabilities = data?.meta?.total ?? 0;
 
-  useEffect(() => {
-    if (unavailabilities && unavailabilities.length === 0 && page > 1) {
-      setPage(page - 1);
-    }
-  }, [unavailabilities, page, setPage]);
+  usePreviousPageWhenEmpty(unavailabilities, page, setPage);
 
   if (isPending) {
     return <FullPageSpinner />;
@@ -91,12 +93,26 @@ export function UnavailabilitiesTable({
     return <NoUnavailabilitiesState filter={filter} />;
   }
 
+  const toggleSort = () => {
+    setSort({
+      ...sort,
+      order: sort.order === "desc" ? "asc" : "desc",
+    });
+    setPage(1);
+  };
+
   return (
     <div className="space-y-4">
       <Table>
         <TableHeader>
           <TableRow className="uppercase hover:bg-transparent">
-            <TableHead className="w-2/5">Reason</TableHead>
+            <TableHead>Reason</TableHead>
+            <TableHead className="flex items-center">
+              <span>Requested At</span>
+              <button className="cursor-pointer" onClick={toggleSort}>
+                <ChevronsUpDown size={18} />
+              </button>
+            </TableHead>
             <TableHead>Dates</TableHead>
             <TableHead>Status</TableHead>
             <TableHead className="w-16">Action</TableHead>
@@ -109,6 +125,10 @@ export function UnavailabilitiesTable({
                 <TableCell className="text-xs text-muted-foreground">
                   {unavailability.reason}
                 </TableCell>
+
+                <TableCell className="text-xs">
+                  {format(unavailability.createdAt, "yyyy-MM-dd")}
+                </TableCell>
                 <TableCell className="text-xs">
                   {formatDuration(
                     unavailability.startDate,
@@ -116,9 +136,12 @@ export function UnavailabilitiesTable({
                   )}
                 </TableCell>
                 <TableCell>
-                  <Badge variant={statusVariant[unavailability.status]}>
-                    {unavailability.status}
-                  </Badge>
+                  <StatusDot
+                    variant={statusVariant[unavailability.status]}
+                    className="capitalize!"
+                  >
+                    {unavailability.status.toLowerCase()}
+                  </StatusDot>
                 </TableCell>
                 <TableCell className="p-0! m-0! ">
                   <RemoveUnavailabilityButton

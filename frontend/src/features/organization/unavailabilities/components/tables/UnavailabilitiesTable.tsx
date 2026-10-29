@@ -6,7 +6,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Link } from "react-router";
 import { useMutation } from "@tanstack/react-query";
@@ -25,6 +24,10 @@ import { formatDuration } from "@/utils/time";
 import type { UnavailabilityStatus } from "@/types";
 import type { UnavailabilityWithTeamMember } from "@/features/organization/shared/types";
 import { TablePagination } from "@/components/TablePagination";
+import { format } from "date-fns";
+import { ChevronsUpDown } from "lucide-react";
+import type { SortState } from "../../types";
+import { StatusDot } from "@/components/StatusDot";
 
 const statusVariant: Record<
   UnavailabilityStatus,
@@ -42,12 +45,16 @@ export function UnavailabilitiesTable({
   totalUnavailabilities,
   page,
   setPage,
+  sort,
+  setSort,
 }: {
   unavailabilities: UnavailabilityWithTeamMember[];
   showOrgWide: boolean;
   totalUnavailabilities: number;
   page: number;
   setPage: React.Dispatch<React.SetStateAction<number>>;
+  sort: SortState;
+  setSort: React.Dispatch<React.SetStateAction<SortState>>;
 }) {
   const approveMutation = useMutation({
     mutationFn: ({
@@ -95,6 +102,14 @@ export function UnavailabilitiesTable({
     },
   });
 
+  const toggleSort = () => {
+    setSort({
+      ...sort,
+      order: sort.order === "desc" ? "asc" : "desc",
+    });
+    setPage(1);
+  };
+
   return (
     <div className="space-y-4">
       <Table>
@@ -102,6 +117,12 @@ export function UnavailabilitiesTable({
           <TableRow className="uppercase hover:bg-transparent">
             <TableHead className="w-2/5">Engineer</TableHead>
             {showOrgWide && <TableHead>Team</TableHead>}
+            <TableHead className="flex items-center">
+              <span>Requested At</span>
+              <button className="cursor-pointer" onClick={toggleSort}>
+                <ChevronsUpDown size={18} />
+              </button>
+            </TableHead>
             <TableHead>Dates</TableHead>
             <TableHead>Reason</TableHead>
             <TableHead>Status</TableHead>
@@ -132,6 +153,9 @@ export function UnavailabilitiesTable({
                   </TableCell>
                 )}
                 <TableCell className="text-xs">
+                  {format(unavailability.createdAt, "yyyy-MM-dd")}
+                </TableCell>
+                <TableCell className="text-xs">
                   {formatDuration(
                     unavailability.startDate,
                     unavailability.endDate
@@ -141,14 +165,17 @@ export function UnavailabilitiesTable({
                   {unavailability.reason}
                 </TableCell>
                 <TableCell>
-                  <Badge variant={statusVariant[unavailability.status]}>
-                    {unavailability.status}
-                  </Badge>
+                  <StatusDot
+                    variant={statusVariant[unavailability.status]}
+                    className="capitalize"
+                  >
+                    {unavailability.status.toLowerCase()}
+                  </StatusDot>
                 </TableCell>
                 <TableCell className="text-xs text-right text-muted-foreground space-x-2">
                   <Button
                     size={"xs"}
-                    className="bg-success text-xs hover:bg-success/90"
+                    variant="success"
                     onClick={() =>
                       approveMutation.mutate({
                         teamId: unavailability.teamMember.team.id,
@@ -163,7 +190,6 @@ export function UnavailabilitiesTable({
                   <Button
                     size={"xs"}
                     variant="destructive"
-                    className="text-xs"
                     onClick={() =>
                       rejectMutation.mutate({
                         teamId: unavailability.teamMember.team.id,

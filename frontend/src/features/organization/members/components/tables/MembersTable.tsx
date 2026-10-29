@@ -9,9 +9,8 @@ import {
 import { useMutation } from "@tanstack/react-query";
 import { removeMember } from "../../api/members";
 import { Spinner } from "@/components/ui/spinner";
-import { Badge } from "@/components/ui/badge";
 import { formatJoined } from "../../utils/time";
-import { Trash } from "lucide-react";
+import { ChevronsUpDown, Trash } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { queryClient } from "@/lib/queryClient";
@@ -25,6 +24,8 @@ import {
   unavailabilityKeys,
 } from "@/features/organization/shared/constants";
 import { TablePagination } from "@/components/TablePagination";
+import type { SortState } from "../../types";
+import { StatusDot } from "@/components/StatusDot";
 
 export function MembersTable({
   members,
@@ -32,12 +33,16 @@ export function MembersTable({
   page,
   setPage,
   showOrgWide,
+  sort,
+  setSort,
 }: {
   members: Member[];
   totalMembers: number;
   page: number;
   setPage: React.Dispatch<React.SetStateAction<number>>;
   showOrgWide: boolean;
+  sort: SortState;
+  setSort: React.Dispatch<React.SetStateAction<SortState>>;
 }) {
   const [pendingMemberId, setPendingMemberId] = useState<number | null>(null);
   const mutation = useMutation({
@@ -72,6 +77,14 @@ export function MembersTable({
     mutation.mutate({ teamId, memberId });
   };
 
+  const toggleSort = () => {
+    setSort({
+      ...sort,
+      order: sort.order === "desc" ? "asc" : "desc",
+    });
+    setPage(1);
+  };
+
   return (
     <>
       <Table>
@@ -82,8 +95,13 @@ export function MembersTable({
             <TableHead>Role</TableHead>
             <TableHead>Specialty</TableHead>
             <TableHead>Availability</TableHead>
-            <TableHead>Joined</TableHead>
-            <TableHead className="w-16">Actions</TableHead>
+            <TableHead className="flex items-center">
+              <span>Joined</span>
+              <button className="cursor-pointer" onClick={toggleSort}>
+                <ChevronsUpDown size={18} />
+              </button>
+            </TableHead>
+            <TableHead className="w-12">Actions</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -116,20 +134,17 @@ export function MembersTable({
                   {member.user.specialty}
                 </TableCell>
                 <TableCell>
-                  <Badge
-                    variant={isAway ? "warning" : "success"}
-                    className="uppercase"
-                  >
-                    {isAway ? "AWAY" : "AVAILABLE"}
-                  </Badge>
+                  <StatusDot variant={isAway ? "warning" : "success"}>
+                    {isAway ? "Away" : "Available"}
+                  </StatusDot>
                 </TableCell>
                 <TableCell className="text-xs text-muted-foreground">
                   {formatJoined(member.joinedAt)}
                 </TableCell>
                 <TableCell className="p-0! m-0!">
                   <Button
-                    variant="destructive"
-                    className="bg-transparent"
+                    variant="ghost"
+                    className="text-destructive! hover:bg-destructive/10! mx-auto block"
                     onClick={() => handleRemove(member.teamId, member.id)}
                     disabled={mutation.isPending}
                     size="sm"

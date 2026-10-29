@@ -1,6 +1,7 @@
 import { FullPageSpinner } from "@/components/FullPageSpinner";
 import { SeverityCell } from "@/components/SeverityCell";
 import { StatusDot } from "@/components/StatusDot";
+import { Button } from "@/components/ui/button";
 import {
   Table,
   TableBody,
@@ -10,16 +11,24 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useErrorToast } from "@/hooks/use-error-toast";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
+import { useState } from "react";
+import { useNavigate } from "react-router";
 import { fetchIncidents } from "../api/incidents";
 import { severityColor, statusColor } from "../constants";
+import type { IncidentStatus } from "../types";
 import { formatMetricDuration } from "../utils";
 
-export function IncidentsTable() {
-  const { data, isError, isPending } = useQuery({
-    queryKey: ["incidentTable"],
-    queryFn: fetchIncidents,
+export function IncidentsTable({ status }: { status?: IncidentStatus }) {
+  const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
+  const cursor = cursors[cursors.length - 1];
+  const navigate = useNavigate();
+
+  const { data, isError, isPending, isFetching } = useQuery({
+    queryKey: ["incidents", status, cursor],
+    queryFn: () => fetchIncidents(status, cursor),
+    placeholderData: keepPreviousData,
   });
   //todolater : change to ErrorState
   useErrorToast(isError, "something went wrong fetching the incidents");
@@ -29,9 +38,6 @@ export function IncidentsTable() {
   }
 
   const incidents = data?.data ?? [];
-
-  if (incidents.length === 0)
-    return <div className="text-center">No incidents yet</div>;
 
   return (
     <div>
@@ -51,8 +57,21 @@ export function IncidentsTable() {
           </TableRow>
         </TableHeader>
         <TableBody>
+          {incidents.length === 0 && (
+            <TableRow>
+              <TableCell colSpan={10} className="text-center">
+                {isError ? "Couldn't load incidents" : "No matching incidents"}
+              </TableCell>
+            </TableRow>
+          )}
           {incidents.map((incident) => (
-            <TableRow key={incident.id}>
+            <TableRow
+              key={incident.id}
+              className="hover:cursor-pointer"
+              onClick={() => {
+                void navigate(incident.id);
+              }}
+            >
               <SeverityCell className={severityColor[incident.severity]}>
                 {incident.severity}
               </SeverityCell>
@@ -91,6 +110,29 @@ export function IncidentsTable() {
           ))}
         </TableBody>
       </Table>
+      <nav
+        aria-label="Incidents pagination"
+        className="flex items-center justify-end gap-3 mt-4"
+      >
+        <Button
+          variant="outline"
+          disabled={cursors.length === 1 || isFetching}
+          onClick={() => setCursors((current) => current.slice(0, -1))}
+        >
+          Previous
+        </Button>
+        <span aria-live="polite">Page {cursors.length}</span>
+        <Button
+          variant="outline"
+          disabled={!data?.meta?.nextCursor || isFetching || isError}
+          onClick={() => {
+            const next = data?.meta?.nextCursor;
+            if (next) setCursors((current) => [...current, next]);
+          }}
+        >
+          Next
+        </Button>
+      </nav>
     </div>
   );
 }

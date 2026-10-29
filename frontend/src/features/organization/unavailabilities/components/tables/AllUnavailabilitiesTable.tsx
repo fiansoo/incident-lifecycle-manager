@@ -4,23 +4,27 @@ import { useErrorToast } from "@/hooks/use-error-toast";
 import type { SortState } from "../../types";
 import { ErrorUnavailabilitiesState } from "../error-states/ErrorUnavailabilitiesState";
 import { NoUnavailabilitiesState } from "../empty-states/NoUnavailabilitiesState";
-import { useEffect } from "react";
 import { UnavailabilitiesTable } from "./UnavailabilitiesTable";
 import { FullPageSpinner } from "@/components/FullPageSpinner";
 import { unavailabilityKeys } from "@/features/organization/shared/constants";
 import type { UnavailabilityFilter } from "@/types";
+import { usePreviousPageWhenEmpty } from "@/features/organization/shared/hooks";
+import { useState } from "react";
 
 export function AllUnavailabilitiesTable({
-  sort,
   page,
   setPage,
   filter,
 }: {
-  sort: SortState;
   page: number;
   setPage: React.Dispatch<React.SetStateAction<number>>;
   filter: UnavailabilityFilter;
 }) {
+  const [sort, setSort] = useState<SortState>({
+    field: "createdAt",
+    order: "desc",
+  });
+
   const { data, isError, isPending, refetch } = useQuery({
     queryKey: unavailabilityKeys.list(page, sort, filter),
     queryFn: () => fetchAllUnavailabilities(page, sort, filter),
@@ -32,11 +36,7 @@ export function AllUnavailabilitiesTable({
   const unavailabilities = data?.data;
   const totalUnavailabilities = data?.meta?.total ?? 0;
 
-  useEffect(() => {
-    if (unavailabilities && unavailabilities.length === 0 && page > 1) {
-      setPage(page - 1);
-    }
-  }, [unavailabilities, page, setPage]);
+  usePreviousPageWhenEmpty(unavailabilities, page, setPage);
 
   if (isPending) {
     return <FullPageSpinner />;
@@ -55,6 +55,8 @@ export function AllUnavailabilitiesTable({
       totalUnavailabilities={totalUnavailabilities}
       page={page}
       setPage={setPage}
+      sort={sort}
+      setSort={setSort}
     />
   );
 }

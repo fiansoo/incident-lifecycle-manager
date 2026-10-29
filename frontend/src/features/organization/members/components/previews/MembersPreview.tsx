@@ -12,6 +12,7 @@ import { Link } from "react-router";
 import { fetchMembersPreview } from "@/features/organization/members/api/members";
 import { formatJoined } from "../../utils/time";
 import { teamKeys } from "@/features/organization/shared/constants";
+import { InlineErrorState } from "@/components/InlineErrorState";
 
 export function MembersPreview({ teamId }: { teamId: string }) {
   const { data, isPending, isError, refetch } = useQuery({
@@ -22,7 +23,7 @@ export function MembersPreview({ teamId }: { teamId: string }) {
   const members = data?.data ?? [];
 
   return (
-    <section className="flex-1 rounded-lg border border-border/50  bg-white">
+    <section className="flex-1 rounded-lg border border-border/50  bg-card">
       <div className="flex items-center justify-between border-b border-border/50 px-4 py-3 text-sm font-medium">
         <h2>Members</h2>
         <Link
@@ -34,15 +35,10 @@ export function MembersPreview({ teamId }: { teamId: string }) {
       </div>
 
       {isError ? (
-        <p className="px-4 py-6 text-center text-sm">
-          Couldn't load members.{" "}
-          <button
-            onClick={() => void refetch()}
-            className="text-[#e8742c] hover:underline"
-          >
-            Try again
-          </button>
-        </p>
+        <InlineErrorState
+          message="Couldn't load members."
+          onRetry={() => void refetch()}
+        />
       ) : !isPending && members.length === 0 ? (
         <p className="px-4 py-6 text-center text-sm text-muted-foreground">
           No engineers in this team yet.
@@ -50,7 +46,7 @@ export function MembersPreview({ teamId }: { teamId: string }) {
       ) : (
         <Table containerClassName="border-none rounded-none rounded-b-lg">
           <TableHeader>
-            <TableRow className="text-[11px] text-muted-foreground uppercase tracking-wide hover:bg-[#f2f4f7]">
+            <TableRow className="text-[11px] text-muted-foreground uppercase tracking-wide hover:bg-muted">
               <TableHead className="">Engineer</TableHead>
               <TableHead className="">Specialty</TableHead>
               <TableHead className="text-right">Joined</TableHead>
@@ -67,7 +63,7 @@ export function MembersPreview({ teamId }: { teamId: string }) {
                   </TableRow>
                 ))
               : members.map(({ id, user, joinedAt }) => (
-                  <TableRow key={id} className="hover:bg-white">
+                  <TableRow key={id} className="hover:bg-card">
                     <TableCell>
                       <div className="flex items-center gap-3">
                         <Avatar className="size-7">
@@ -77,7 +73,7 @@ export function MembersPreview({ teamId }: { teamId: string }) {
                           </AvatarFallback>
                         </Avatar>
                         <div>
-                          <p className="text-sm text-[#2a2320]">
+                          <p className="text-sm text-foreground">
                             {user.firstName} {user.lastName}
                           </p>
                           <p className="font-mono text-xs text-muted-foreground">

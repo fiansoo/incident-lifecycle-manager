@@ -7,7 +7,6 @@ import {
 import { useState } from "react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { UnavailabilitiesTable } from "../components/tables/UnavailabilitiesTable";
-import type { SortState } from "../types";
 import { useQuery } from "@tanstack/react-query";
 import { fetchUserMembership } from "../api/membership";
 import { FullPageSpinner } from "@/components/FullPageSpinner";
@@ -16,15 +15,11 @@ import { ErrorUnavailabilitiesState } from "../components/error-states/ErrorUnav
 import { RequestUnavailabilityDialog } from "../components/dialogs/RequestUnavailabilityDialog";
 import { membershipKeys } from "../constants";
 import type { UnavailabilityFilter } from "@/types";
-import { SortOrderToggle } from "@/components/SortOrderToggle";
+import { Page } from "@/components/Page";
 
 export function MyUnavailabilities() {
   const [page, setPage] = useState(1);
   const [filter, setFilter] = useState<UnavailabilityFilter>("all");
-  const [sort, setSort] = useState<SortState>({
-    field: "createdAt",
-    order: "desc",
-  });
 
   const { data, isPending, isError, refetch } = useQuery({
     queryKey: membershipKeys.all,
@@ -47,8 +42,8 @@ export function MyUnavailabilities() {
   const membership = data.data;
 
   return (
-    <div className="w-full">
-      <div className="bg-white flex items-center gap-2 px-4 py-3 border-b">
+    <Page
+      header={
         <Breadcrumb>
           <BreadcrumbList>
             <BreadcrumbItem>
@@ -56,11 +51,12 @@ export function MyUnavailabilities() {
             </BreadcrumbItem>
           </BreadcrumbList>
         </Breadcrumb>
-      </div>
+      }
+    >
       {!membership ? (
         <NoMembershipState />
       ) : (
-        <div className="p-4 space-y-4">
+        <>
           <div className="flex justify-between">
             <Tabs
               value={filter}
@@ -87,29 +83,19 @@ export function MyUnavailabilities() {
                 </TabsTrigger>
               </TabsList>
             </Tabs>
-            <div className="flex items-center gap-4">
-              <SortOrderToggle
-                order={sort.order}
-                onChange={(order) => {
-                  setSort({ ...sort, order });
-                  setPage(1);
-                }}
-              />
-              <RequestUnavailabilityDialog
-                teamId={membership.team.id}
-                memberId={membership.memberId}
-              />
-            </div>
+            <RequestUnavailabilityDialog
+              teamId={membership.team.id}
+              memberId={membership.memberId}
+            />
           </div>
           <UnavailabilitiesTable
             membership={membership}
             filter={filter}
             page={page}
             setPage={setPage}
-            sort={sort}
           />
-        </div>
+        </>
       )}
-    </div>
+    </Page>
   );
 }

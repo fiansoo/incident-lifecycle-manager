@@ -5,6 +5,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Link } from "react-router";
 import type { ChainUser } from "../../types";
 import { teamKeys } from "@/features/organization/shared/constants";
+import { InlineErrorState } from "@/components/InlineErrorState";
 
 export function OnCallPreview({ teamId }: { teamId: string }) {
   const { data, isPending, isError, refetch } = useQuery({
@@ -17,8 +18,8 @@ export function OnCallPreview({ teamId }: { teamId: string }) {
   const [primary, secondary] = data?.data?.chain ?? [];
 
   return (
-    <div className="flex-1 rounded-lg border border-border/50 bg-white">
-      <h2 className="border-b border-border/50 px-4 py-3 text-sm font-medium text-[#2a2320]">
+    <div className="flex-1 rounded-lg border border-border/50 bg-card">
+      <h2 className="border-b border-border/50 px-4 py-3 text-sm font-medium text-foreground">
         On call right now
       </h2>
 
@@ -26,22 +27,14 @@ export function OnCallPreview({ teamId }: { teamId: string }) {
         {isPending ? (
           <div className="space-y-2">
             {[1, 2, 3].map((i) => (
-              <div
-                key={i}
-                className="h-10 animate-pulse rounded bg-[#f1ece4]"
-              />
+              <div key={i} className="h-10 animate-pulse rounded bg-muted" />
             ))}
           </div>
         ) : isError ? (
-          <p className="text-sm text-[#2a2320]">
-            Couldn't load who's on call.{" "}
-            <button
-              onClick={() => void refetch()}
-              className="text-warning hover:underline"
-            >
-              Try again
-            </button>
-          </p>
+          <InlineErrorState
+            message="Couldn't load who's on call"
+            onRetry={() => void refetch()}
+          />
         ) : !primary ? (
           <p className="text-center text-sm text-muted-foreground">
             Nobody is on call for this team.
@@ -51,7 +44,7 @@ export function OnCallPreview({ teamId }: { teamId: string }) {
             <Person engineer={primary} label="Primary" />
             {secondary && (
               <>
-                <p className="text-xs text-[#8a8178]">
+                <p className="text-xs text-muted-foreground">
                   Escalates to secondary if not acknowledged within{" "}
                   {data.data!.escalationTimeoutMinutes} min
                 </p>
@@ -78,8 +71,8 @@ function Person({ engineer, label }: { engineer: ChainUser; label: string }) {
       </Avatar>
 
       <div className="flex-1">
-        <p className="text-sm font-medium text-[#2a2320]">{name}</p>
-        <p className="text-xs text-[#8a8178]">
+        <p className="text-sm font-medium text-foreground">{name}</p>
+        <p className="text-xs text-muted-foreground">
           {label} · {engineer.specialty}
         </p>
       </div>
