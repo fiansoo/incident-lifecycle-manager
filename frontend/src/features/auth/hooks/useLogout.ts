@@ -8,10 +8,9 @@ export default function useLogout() {
 
   return useMutation({
     mutationFn: logout,
-    onSettled: async () => {
-      await queryClient.cancelQueries();
-      queryClient.clear();
+    onSettled: () => {
       queryClient.setQueryData(["session"], null);
+      queryClient.clear();
       void navigate("/login", { replace: true });
     },
   });

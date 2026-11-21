@@ -108,8 +108,6 @@ export class AuthService {
         ...payload,
       },
       {
-        audience: this.configService.get("JWT_AUDIENCE"),
-        issuer: this.configService.get("JWT_ISSUER"),
         secret,
         expiresIn,
       }
@@ -122,8 +120,6 @@ export class AuthService {
         Pick<ActiveUserData, "sub">
       >(refrechToken, {
         secret: this.configService.getOrThrow<string>("JWT_REFRESH_SECRET"),
-        audience: this.configService.getOrThrow<string>("JWT_AUDIENCE"),
-        issuer: this.configService.getOrThrow<string>("JWT_ISSUER"),
       });
 
       const stored = await this.prisma.refreshToken.findUnique({
@@ -142,39 +138,6 @@ export class AuthService {
     } catch {
       throw new UnauthorizedException("Invalid or expired refresh token");
     }
-  }
-
-  async getSession(accessToken?: string, refreshToken?: string) {
-    // Step 1: is the access token still valid?
-    if (accessToken) {
-      try {
-        const { sub } = await this.jwtService.verifyAsync<
-          Pick<ActiveUserData, "sub">
-        >(accessToken, {
-          secret: this.configService.getOrThrow<string>("JWT_SECRET"),
-          audience: this.configService.getOrThrow<string>("JWT_AUDIENCE"),
-          issuer: this.configService.getOrThrow<string>("JWT_ISSUER"),
-        });
-        const user = await this.userService.getProfile(sub);
-        return { user, tokens: null };
-      } catch {
-        // expired or invalid: continue to step 2
-      }
-    }
-
-    // Step 2: can the refresh token get us new tokens?
-    if (refreshToken) {
-      try {
-        const { userId, ...tokens } = await this.refrechTokens(refreshToken);
-        const user = await this.userService.getProfile(userId);
-        return { user, tokens };
-      } catch {
-        // refresh failed too: continue to step 3
-      }
-    }
-
-    // Step 3: nobody is logged in
-    return { user: null, tokens: null };
   }
 
   async logout(refreshToken?: string) {

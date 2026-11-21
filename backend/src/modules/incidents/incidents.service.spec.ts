@@ -12,13 +12,6 @@ import type { OnCallService } from "@/modules/on-call/on-call.service";
 import { createIncidentFingerprint } from "./utils/incident-fingerprint";
 
 describe("IncidentsService", () => {
-  const incident = {
-    teamId: "22222222-2222-4222-8222-222222222222",
-    title: "API errors",
-    service: "api",
-    severity: "high" as const,
-  };
-
   it("creates the same fingerprint for normalized incident identity", () => {
     expect(
       createIncidentFingerprint(
@@ -59,40 +52,6 @@ describe("IncidentsService", () => {
     expect(fingerprint).toHaveLength(64);
   });
 
-  it("assigns a new incident to the primary on-call engineer", async () => {
-    const create = jest.fn();
-    const prisma = { incident: { create } } as unknown as PrismaService;
-    const getCurrentOnCall = jest.fn().mockResolvedValue({
-      chain: [
-        { position: "PRIMARY", id: "11111111-1111-4111-8111-111111111111" },
-      ],
-    });
-    const onCall = { getCurrentOnCall } as unknown as OnCallService;
-    const service = new IncidentsService(prisma, onCall);
-
-    await service.create("owner-id", incident);
-
-    const createCall = (
-      create.mock.calls as unknown as Array<
-        [
-          {
-            data: typeof incident & {
-              fingerprint: string;
-              assignedToId: string;
-            };
-          },
-        ]
-      >
-    )[0]?.[0];
-
-    expect(createCall?.data).toEqual({
-      ...incident,
-      fingerprint: createCall?.data.fingerprint,
-      assignedToId: "11111111-1111-4111-8111-111111111111",
-    });
-    expect(typeof createCall?.data.fingerprint).toBe("string");
-  });
-
   it("filters incidents by assignee while preserving access rules", async () => {
     const findMany = jest.fn().mockResolvedValue([]);
     const count = jest.fn().mockResolvedValue(0);
@@ -125,22 +84,6 @@ describe("IncidentsService", () => {
     );
     expect(count).toHaveBeenCalledWith({ where });
   });
-
-  it.each([null, { chain: [] }])(
-    "throws ConflictException when no primary on-call engineer is available (%p)",
-    async (onCallResult) => {
-      const create = jest.fn();
-      const prisma = { incident: { create } } as unknown as PrismaService;
-      const getCurrentOnCall = jest.fn().mockResolvedValue(onCallResult);
-      const onCall = { getCurrentOnCall } as unknown as OnCallService;
-      const service = new IncidentsService(prisma, onCall);
-
-      await expect(service.create("owner-id", incident)).rejects.toBeInstanceOf(
-        ConflictException
-      );
-      expect(create).not.toHaveBeenCalled();
-    }
-  );
 
   it("reassigns an incident to a member of its team", async () => {
     const findIncident = jest
@@ -439,7 +382,6 @@ describe("IncidentsService", () => {
       serviceName: "checkout-api",
       severity: "critical" as const,
       status: "firing" as const,
-      team: "frontend",
       occurredAt: new Date(),
     };
     const findUnique = jest.fn().mockResolvedValue(null);
@@ -485,9 +427,45 @@ describe("IncidentsService", () => {
       })
     ).resolves.toBeNull();
     await expect(
-      service.createFromAlert("owner-id", "a4", { ...alert, team: undefined })
+      service.createFromAlert("owner-id", "a4", {
+        ...alert,
+        serviceName: undefined,
+      })
     ).resolves.toBeNull();
     expect(upsert).toHaveBeenCalledTimes(1);
+  });
+
+  it("routes an alert to the team owning its service", async () => {
+    const findFirst = jest.fn().mockResolvedValue({ id: "billing-team-id" });
+    const upsert = jest.fn().mockResolvedValue({ id: "incident-id" });
+    const prisma = {
+      team: { findFirst },
+      incident: { findUnique: jest.fn().mockResolvedValue(null), upsert },
+      incidentAlert: { create: jest.fn() },
+    } as unknown as PrismaService;
+    const service = new IncidentsService(prisma, {
+      getCurrentOnCall: jest.fn().mockResolvedValue({ chain: [] }),
+    } as unknown as OnCallService);
+
+    await service.createFromAlert("owner-id", "a1", {
+      provider: "prometheus",
+      title: "HighErrorRate",
+      serviceName: "payments",
+      severity: "critical",
+    });
+
+    expect(findFirst).toHaveBeenCalledTimes(1);
+    expect(findFirst).toHaveBeenCalledWith({
+      where: { ownerId: "owner-id", services: { has: "payments" } },
+      select: { id: true },
+    });
+    expect(upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          teamId: "billing-team-id",
+        }) as unknown,
+      })
+    );
   });
 
   it("filters incidents by exact service for related incidents", async () => {
@@ -654,6 +632,80 @@ describe("IncidentsService", () => {
     );
   });
 
+  function streamSetup() {
+    const findUnique = jest.fn();
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const prisma = {
+      team: { findMany: jest.fn().mockResolvedValue([{ id: "team-id" }]) },
+      incident: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: "incident-id",
+          status: "acknowledged",
+          assignedToId: "engineer-id",
+          createdAt: new Date(Date.now() - 5_000),
+        }),
+        findUnique,
+        updateMany,
+      },
+    } as unknown as PrismaService;
+    const service = new IncidentsService(prisma, {} as OnCallService);
+    const received: unknown[] = [];
+    const subscription = service
+      .events("viewer-id")
+      .subscribe((event) => received.push(event));
+    return { prisma, service, findUnique, updateMany, received, subscription };
+  }
+
+  it("streams changes for the user's teams and assignments only", async () => {
+    const { prisma, service, findUnique, received, subscription } =
+      streamSetup();
+    await new Promise(setImmediate);
+
+    findUnique
+      .mockResolvedValueOnce({ id: "mine", teamId: "team-id" })
+      .mockResolvedValueOnce({ id: "other", teamId: "other-team" })
+      .mockResolvedValueOnce({
+        id: "assigned",
+        teamId: null,
+        assignedToId: "viewer-id",
+      })
+      .mockResolvedValueOnce({ id: "resolved", teamId: "team-id" });
+    await service.acknowledge("engineer-id", "incident-id");
+    await service.acknowledge("engineer-id", "incident-id");
+    await service.acknowledge("engineer-id", "incident-id");
+    await service.resolve("engineer-id", "incident-id");
+    subscription.unsubscribe();
+
+    expect(prisma.team.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          OR: [
+            { ownerId: "viewer-id" },
+            { teamMembers: { some: { userId: "viewer-id" } } },
+          ],
+        },
+      })
+    );
+    expect(received).toEqual([
+      { data: { id: "mine" } },
+      { data: { id: "assigned" } },
+      { data: { id: "resolved" } },
+    ]);
+  });
+
+  it("streams nothing when an acknowledge loses the race", async () => {
+    const { service, updateMany, received, subscription } = streamSetup();
+    await new Promise(setImmediate);
+    updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      service.acknowledge("engineer-id", "incident-id")
+    ).rejects.toBeInstanceOf(ConflictException);
+    subscription.unsubscribe();
+
+    expect(received).toEqual([]);
+  });
+
   it("escalates overdue open incidents to the secondary, or to the team owner without one", async () => {
     const team = { id: "team-id", ownerId: "owner-id" };
     const minutesAgo = (minutes: number) =>
@@ -703,7 +755,10 @@ describe("IncidentsService", () => {
 
     expect(findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { status: "open", escalatedAt: null },
+        where: {
+          status: "open",
+          OR: [{ escalatedAt: null }, { assignedTo: { role: "ENGINEER" } }],
+        },
       })
     );
     expect(getCurrentOnCall).toHaveBeenCalledWith("owner-id", "team-id");
@@ -717,6 +772,70 @@ describe("IncidentsService", () => {
     });
     expect(updateMany).toHaveBeenCalledWith({
       where: { id: "no-backup", status: "open", assignedToId: "secondary-id" },
+      data: {
+        assignedToId: "owner-id",
+        escalatedAt: expect.any(Date) as Date,
+      },
+    });
+  });
+
+  it("escalates a second time from the secondary to the team owner, then stops", async () => {
+    const team = {
+      id: "team-id",
+      ownerId: "owner-id",
+      escalationTimeoutMinutes: 5,
+    };
+    const minutesAgo = (minutes: number) =>
+      new Date(Date.now() - minutes * 60 * 1000);
+    const findMany = jest.fn().mockResolvedValue([
+      {
+        // Escalated 6 minutes ago and still unacknowledged: owner is next.
+        id: "second-step",
+        assignedToId: "secondary-id",
+        createdAt: minutesAgo(20),
+        escalatedAt: minutesAgo(6),
+        team,
+      },
+      {
+        // Created long ago, but escalated 2 minutes ago: the secondary
+        // still has time.
+        id: "just-escalated",
+        assignedToId: "secondary-id",
+        createdAt: minutesAgo(20),
+        escalatedAt: minutesAgo(2),
+        team,
+      },
+      {
+        // Already with the owner: nowhere left to go.
+        id: "at-owner",
+        assignedToId: "owner-id",
+        createdAt: minutesAgo(30),
+        escalatedAt: minutesAgo(20),
+        team,
+      },
+    ]);
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const prisma = {
+      incident: { findMany, updateMany },
+    } as unknown as PrismaService;
+    const service = new IncidentsService(prisma, {
+      getCurrentOnCall: jest.fn().mockResolvedValue({
+        chain: [
+          { position: "PRIMARY", id: "primary-id" },
+          { position: "SECONDARY", id: "secondary-id" },
+        ],
+      }),
+    } as unknown as OnCallService);
+
+    await service.escalateUnacknowledged();
+
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    expect(updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "second-step",
+        status: "open",
+        assignedToId: "secondary-id",
+      },
       data: {
         assignedToId: "owner-id",
         escalatedAt: expect.any(Date) as Date,

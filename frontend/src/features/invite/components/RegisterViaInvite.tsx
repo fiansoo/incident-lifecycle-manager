@@ -19,6 +19,7 @@ import {
 } from "../schemas";
 import { parseApiError } from "@/utils/api";
 import { ErrorSection } from "@/components/ErrorSection";
+import { AccountCreated } from "@/components/AccountCreated";
 
 type RegisterViaInviteProps = {
   token: string;
@@ -26,6 +27,8 @@ type RegisterViaInviteProps = {
 };
 
 export function RegisterViaInvite({ email, token }: RegisterViaInviteProps) {
+  const back = `/invite?token=${encodeURIComponent(token)}`;
+  const loginPath = `/login?redirect=${encodeURIComponent(back)}`;
   const { mutate, isPending, error, isSuccess } = useRegisterViaInvite();
   const errors = error ? parseApiError(error) : [];
   const form = useForm<RegisterViaInviteValues>({
@@ -39,23 +42,19 @@ export function RegisterViaInvite({ email, token }: RegisterViaInviteProps) {
 
   if (isSuccess) {
     return (
-      <AuthCard>
-        <h1 className="font-heading tracking-tight">Account created</h1>
-        <p className="text-center text-sm text-muted-foreground">
-          You've joined the team, sign in to continue.
-        </p>
-        <Link
-          to="/login"
-          className="text-center text-sm font-medium text-primary hover:underline"
-        >
-          Sign in
-        </Link>
-      </AuthCard>
+      <AccountCreated text="You've joined the team, sign in to continue." />
     );
   }
 
   return (
-    <AuthCard>
+    <AuthCard
+      title={
+        <>
+          Every alert gets an <em>owner.</em>
+        </>
+      }
+      text="Create your account and join the rotation in under a minute."
+    >
       <h1 className="font-heading tracking-tight">Join your team</h1>
 
       <form
@@ -187,7 +186,10 @@ export function RegisterViaInvite({ email, token }: RegisterViaInviteProps) {
 
       <p className="text-center text-sm text-muted-foreground">
         Already have an account?{" "}
-        <Link to="/login" className="font-medium text-primary hover:underline">
+        <Link
+          to={loginPath}
+          className="font-medium text-primary hover:underline"
+        >
           Sign in
         </Link>
       </p>

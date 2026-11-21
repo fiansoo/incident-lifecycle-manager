@@ -10,13 +10,14 @@ import {
   HttpCode,
   HttpStatus,
   Query,
+  Put,
+  Req,
 } from "@nestjs/common";
 import { UnavailabilityService } from "./unavailability.service";
-import { RequestUnavailabilityDto } from "./dto";
+import { RequestUnavailabilityDto, UpdateUnavailabilityDto } from "./dto";
 import { Roles } from "@/common/decorators/roles.decorator";
 import { Role } from "@/generated/prisma/enums";
-import { ActiveUser } from "@/common/decorators/active-user.decorator";
-import type { ActiveUserData } from "@/common/interfaces/active-user.interface";
+import type { AuthRequest } from "@/common/interfaces/active-user.interface";
 import { OffsetPaginationSearchParams } from "./dto";
 import { apiResponse } from "@/common/utils/api-response";
 
@@ -28,26 +29,44 @@ export class UnavailabilityController {
   constructor(private readonly unavailabilityService: UnavailabilityService) {}
 
   @Post(":teamId/members/:memberId/unavailabilities")
+  @HttpCode(HttpStatus.NO_CONTENT)
   async request(
     @Param("teamId", ParseUUIDPipe) teamId: string,
     @Param("memberId", ParseIntPipe) memberId: number,
-    @ActiveUser() user: ActiveUserData,
+    @Req() { user }: AuthRequest,
     @Body() requestUnavailabilityDto: RequestUnavailabilityDto
   ) {
-    const result = await this.unavailabilityService.request(
+    await this.unavailabilityService.request(
       user.sub,
       teamId,
       memberId,
       requestUnavailabilityDto
     );
-    return apiResponse(result);
+  }
+
+  @Put(":teamId/members/:memberId/unavailabilities/:unavailabilityId")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async update(
+    @Param("teamId", ParseUUIDPipe) teamId: string,
+    @Param("memberId", ParseIntPipe) memberId: number,
+    @Param("unavailabilityId", ParseIntPipe) unavailabilityId: number,
+    @Req() { user }: AuthRequest,
+    @Body() updateUnavailabilityDto: UpdateUnavailabilityDto
+  ) {
+    await this.unavailabilityService.update(
+      user.sub,
+      teamId,
+      memberId,
+      unavailabilityId,
+      updateUnavailabilityDto
+    );
   }
 
   @Get("unavailabilities")
   @Roles(Role.SRE)
   async findAllForOwner(
     @Query() query: OffsetPaginationSearchParams,
-    @ActiveUser() user: ActiveUserData
+    @Req() { user }: AuthRequest
   ) {
     const { unavailabilities, total } =
       await this.unavailabilityService.findAllForOwner(user.sub, query);
@@ -59,7 +78,7 @@ export class UnavailabilityController {
     @Param("teamId", ParseUUIDPipe) teamId: string,
     @Param("memberId", ParseIntPipe) memberId: number,
     @Query() query: OffsetPaginationSearchParams,
-    @ActiveUser() user: ActiveUserData
+    @Req() { user }: AuthRequest
   ) {
     const { unavailabilities, total } =
       await this.unavailabilityService.findByMember(
@@ -77,7 +96,7 @@ export class UnavailabilityController {
     @Param("teamId", ParseUUIDPipe) teamId: string,
     @Param("memberId", ParseIntPipe) memberId: number,
     @Param("unavailabilityId", ParseIntPipe) unavailabilityId: number,
-    @ActiveUser() user: ActiveUserData
+    @Req() { user }: AuthRequest
   ) {
     await this.unavailabilityService.cancel(
       user.sub,
@@ -92,7 +111,7 @@ export class UnavailabilityController {
   async findByTeam(
     @Param("teamId", ParseUUIDPipe) teamId: string,
     @Query() query: OffsetPaginationSearchParams,
-    @ActiveUser() user: ActiveUserData
+    @Req() { user }: AuthRequest
   ) {
     const { unavailabilities, total } =
       await this.unavailabilityService.findByTeam(user.sub, teamId, query);
@@ -106,7 +125,7 @@ export class UnavailabilityController {
     @Param("teamId", ParseUUIDPipe) teamId: string,
     @Param("memberId", ParseIntPipe) memberId: number,
     @Param("unavailabilityId", ParseIntPipe) unavailabilityId: number,
-    @ActiveUser() user: ActiveUserData
+    @Req() { user }: AuthRequest
   ) {
     await this.unavailabilityService.approve(
       user.sub,
@@ -123,7 +142,7 @@ export class UnavailabilityController {
     @Param("teamId", ParseUUIDPipe) teamId: string,
     @Param("memberId", ParseIntPipe) memberId: number,
     @Param("unavailabilityId", ParseIntPipe) unavailabilityId: number,
-    @ActiveUser() user: ActiveUserData
+    @Req() { user }: AuthRequest
   ) {
     await this.unavailabilityService.reject(
       user.sub,

@@ -1,39 +1,60 @@
 services:
   postgres:
-    image: postgres:18
+    build:
+      context: .
+      dockerfile: infra/database/postgres/Dockerfile
     container_name: incident_postgres
     environment:
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
-    ports:
-      - "5432:5432"
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN_FILE: /vault/token/token
     volumes:
       - postgres_data:/var/lib/postgresql
+      - vault_tok_postgres:/vault/token
     networks:
       - incident_network
+    depends_on:
+      vault:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1"]
       interval: 5s
       timeout: 5s
       retries: 20
   postgres-backup:
     build:
-      context: ./infra/database/db-backup-service
-      dockerfile: ./Dockerfile
+      context: .
+      dockerfile: infra/database/db-backup-service/Dockerfile
     container_name: incident_postgres_backup
     restart: always
     environment:
       POSTGRES_HOST: postgres
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN_FILE: /vault/token/token
     volumes:
       - ./backups:/backups
+      - vault_tok_backup:/vault/token
     networks:
       - incident_network
     depends_on:
       - postgres
+
+  migrate:
+    build:
+      context: .
+      dockerfile: infra/database/migrate/Dockerfile
+    container_name: incident_migrate
+    environment:
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN_FILE: /vault/token/token
+    volumes:
+      - vault_tok_migrate:/vault/token
+    networks:
+      - incident_network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      vault:
+        condition: service_healthy
 
   vault:
     build:
@@ -45,42 +66,59 @@ services:
     cap_add:
       - IPC_LOCK
     volumes:
-      - vault_token:/vault/runtime
+      - vault_init:/vault/init
+      - vault_data:/vault/data
+      - vault_tok_backend:/vault/tokens/backend
+      - vault_tok_postgres:/vault/tokens/postgres
+      - vault_tok_grafana:/vault/tokens/grafana
+      - vault_tok_exporter:/vault/tokens/exporter
+      - vault_tok_backup:/vault/tokens/backup
+      - vault_tok_migrate:/vault/tokens/migrate
     env_file:
       - ./infra/vault/.env
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "test -f /vault/init/.ready && vault status -format=json | jq -e '.sealed == false' >/dev/null",
+        ]
+      interval: 2s
+      timeout: 2s
+      retries: 60
     networks:
       - incident_network
 
   prometheus:
-    image: prom/prometheus:v3.13.0
+    image: prom/prometheus:v3.13.5
     restart: unless-stopped
     command:
-      - --config.file=/etc/prometheus/prometheus.yml
+      - --config.file=/etc/prometheus/prometheus.yml:ro
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=15d
       - --storage.tsdb.retention.size=2GB
     volumes:
-      - ./infra/monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
       - prometheus_data:/prometheus
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    ports:
-      - "9090:9090"
     networks:
       - incident_network
 
   backend:
     build:
       context: ./backend
-    environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
     env_file:
       - ./backend/.env
+    environment:
+      VAULT_TOKEN_FILE: /vault/token/token
     volumes:
       - ./backend/src:/app/src
       - ./backend/prisma:/app/prisma
+      - vault_tok_backend:/vault/token
     depends_on:
       postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      vault:
         condition: service_healthy
     healthcheck:
       test:
@@ -92,8 +130,6 @@ services:
       timeout: 5s
       retries: 10
       start_period: 300s
-    ports:
-      - "3000:3000"
     networks:
       - incident_network
 
@@ -102,8 +138,6 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
     container_name: incident_frontend
-    ports:
-      - "4173:80"
     env_file:
       - ./frontend/.env
     depends_on:
@@ -113,18 +147,25 @@ services:
       - incident_network
 
   grafana:
-    image: grafana/grafana:13.2.2
+    build:
+      context: .
+      dockerfile: infra/monitoring/grafana-image/Dockerfile
     container_name: grafana
     restart: unless-stopped
     environment:
-      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
-    ports:
-      - "3001:3000"
+      GF_SERVER_ROOT_URL: "https://localhost:8443/grafana/"
+      GF_SERVER_SERVE_FROM_SUB_PATH: "false"
+      GF_SERVER_PROTOCOL: "http"
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN_FILE: /vault/token/token
+    depends_on:
+      vault:
+        condition: service_healthy
     volumes:
       - grafana-data:/var/lib/grafana
-      - ./infra/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./infra/monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+      - vault_tok_grafana:/vault/token
+      - ./infra/monitoring/grafana/provisioning:/etc/grafana/provisioning
+      - ./infra/monitoring/grafana/dashboards:/etc/grafana/dashboards
     networks:
       - incident_network
 
@@ -153,34 +194,36 @@ services:
       - incident_network
 
   postgres-exporter:
-    image: quay.io/prometheuscommunity/postgres-exporter
+    build:
+      context: .
+      dockerfile: infra/monitoring/postgres-exporter/Dockerfile
     environment:
-      DATA_SOURCE_URI: "postgres:5432/${POSTGRES_DB}?sslmode=disable"
-      DATA_SOURCE_USER: ${POSTGRES_USER}
-      DATA_SOURCE_PASS: ${POSTGRES_PASSWORD}
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN_FILE: /vault/token/token
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_SCRAPE_DB: postgres
+    volumes:
+      - vault_tok_exporter:/vault/token
     depends_on:
       postgres:
         condition: service_healthy
     restart: unless-stopped
     networks:
       - incident_network
-  node_exporter:
-    image: prom/node-exporter:v1.12.1
-    container_name: node_exporter
-    command:
-      - "--path.rootfs=/host"
-    network_mode: host
-    pid: host
-    profiles: [linux]  # Mac: run `brew services start node_exporter` instead
-    restart: unless-stopped
-    volumes:
-      - /:/host:${ROOTFS_MOUNT_OPTS:-ro}
 
 volumes:
   prometheus_data:
   postgres_data:
-  vault_token:
+  vault_init:
+  vault_data:
+  vault_tok_backend:
+  vault_tok_postgres:
+  vault_tok_grafana:
+  vault_tok_exporter:
+  vault_tok_backup:
   grafana-data:
+  vault_tok_migrate:
 
 networks:
   incident_network:

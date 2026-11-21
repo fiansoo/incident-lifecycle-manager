@@ -2,8 +2,11 @@ FROM hashicorp/vault:1.18
 
 RUN apk add --no-cache jq
 
+ENV VAULT_ADDR=http://127.0.0.1:8200
+
+COPY config.hcl /vault/config/config.hcl
 COPY init.sh /usr/local/bin/init.sh
-COPY policy.hcl /usr/local/bin/policy.hcl
+COPY policies/ /usr/local/bin/policies/
 
 RUN chmod +x /usr/local/bin/init.sh
 

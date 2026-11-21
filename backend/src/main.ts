@@ -1,10 +1,12 @@
-import { NestFactory } from "@nestjs/core";
-import { AppModule } from "@/app.module";
-import { ConfigService } from "@nestjs/config";
+import { loadSecretsFromVault } from "@/vault/load-secrets";
 import { ValidationPipe, VersioningType } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import { NestFactory } from "@nestjs/core";
 import cookieParser from "cookie-parser";
 
 async function bootstrap() {
+  await loadSecretsFromVault();
+  const { AppModule } = await import("./app.module.js");
   const app = await NestFactory.create(AppModule);
   const configService = app.get(ConfigService);
   app.enableVersioning({
@@ -19,8 +21,8 @@ async function bootstrap() {
   app.setGlobalPrefix("/api");
   app.useGlobalPipes(
     new ValidationPipe({
-      forbidNonWhitelisted: true,
       whitelist: true,
+      forbidNonWhitelisted: true,
       disableErrorMessages:
         configService.get<string>("NODE_ENV") === "production",
       transform: true,

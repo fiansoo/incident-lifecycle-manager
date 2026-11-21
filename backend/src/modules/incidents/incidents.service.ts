@@ -7,22 +7,62 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { Cron, CronExpression } from "@nestjs/schedule";
+import { filter, from, interval, map, merge, Subject, switchMap } from "rxjs";
 import { PrismaService } from "@/common/prisma/prisma.service";
 import { Prisma } from "@/generated/prisma/client";
+import { Role } from "@/generated/prisma/enums";
 import { OnCallService } from "@/modules/on-call/on-call.service";
-import { CreateIncidentDto } from "./dto/create-incident.dto";
 import { FindIncidentsDto } from "./dto/find-incidents.dto";
 import { INCIDENT_STATUS } from "./constants";
 import { createIncidentFingerprint } from "./utils/incident-fingerprint";
 
+type IncidentChange = {
+  id: string;
+  teamId: string | null;
+  assignedToId: string | null;
+};
+
 @Injectable()
 export class IncidentsService {
   private readonly logger = new Logger(IncidentsService.name);
+  private readonly changes = new Subject<IncidentChange>();
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly onCallService: OnCallService
   ) {}
+
+  events(userId: string) {
+    const data = from(
+      this.prisma.team.findMany({
+        where: {
+          OR: [{ ownerId: userId }, { teamMembers: { some: { userId } } }],
+        },
+        select: { id: true },
+      })
+    ).pipe(
+      switchMap((teams) => {
+        const teamIds = new Set(teams.map(({ id }) => id));
+        return this.changes.pipe(
+          filter(
+            ({ teamId, assignedToId }) =>
+              (!!teamId && teamIds.has(teamId)) || assignedToId === userId
+          )
+        );
+      }),
+      map(({ id }) => ({ data: { id } }))
+    );
+
+    const heartbeat = interval(30000).pipe(
+      map(() => ({ data: { type: "ping" } }))
+    );
+
+    return merge(data, heartbeat);
+  }
+
+  private changed({ id, teamId, assignedToId }: IncidentChange) {
+    this.changes.next({ id, teamId, assignedToId });
+  }
 
   private encodeCursor(id: string) {
     return Buffer.from(JSON.stringify({ id })).toString("base64url");
@@ -69,29 +109,7 @@ export class IncidentsService {
         this.accessibleBy(userId),
         ...(query.status ? [{ status: query.status }] : []),
         ...(query.severity ? [{ severity: query.severity }] : []),
-        ...(query.teamId ? [{ teamId: query.teamId }] : []),
-        ...(query.service ? [{ service: query.service }] : []),
         ...(query.assigneeId ? [{ assignedToId: query.assigneeId }] : []),
-        ...(query.search
-          ? [
-              {
-                OR: [
-                  {
-                    title: {
-                      contains: query.search,
-                      mode: "insensitive" as const,
-                    },
-                  },
-                  {
-                    service: {
-                      contains: query.search,
-                      mode: "insensitive" as const,
-                    },
-                  },
-                ],
-              },
-            ]
-          : []),
       ],
     };
 
@@ -203,12 +221,12 @@ export class IncidentsService {
   async createNote(userId: string, incidentId: string, content: string) {
     const incident = await this.prisma.incident.findFirst({
       where: { id: incidentId, ...this.accessibleBy(userId) },
-      select: { id: true },
+      select: { id: true, teamId: true, assignedToId: true },
     });
 
     if (!incident) throw new NotFoundException("Incident doesn't exist");
 
-    return this.prisma.incidentNote.create({
+    const note = await this.prisma.incidentNote.create({
       data: { incidentId: incident.id, authorId: userId, content },
       include: {
         author: {
@@ -216,31 +234,15 @@ export class IncidentsService {
         },
       },
     });
+    this.changed(incident);
+    return note;
   }
 
-  async create(ownerId: string, createIncidentDto: CreateIncidentDto) {
-    const onCall = await this.onCallService.getCurrentOnCall(
-      ownerId,
-      createIncidentDto.teamId
-    );
-    const assigneeUserId = onCall?.chain.find(
-      ({ position }) => position === "PRIMARY"
-    )?.id;
-
-    if (!assigneeUserId) {
-      throw new ConflictException("No on-call engineer available");
-    }
-
-    return this.prisma.incident.create({
-      data: {
-        ...createIncidentDto,
-        fingerprint: createIncidentFingerprint(
-          "manual",
-          createIncidentDto.service,
-          createIncidentDto.title
-        ),
-        assignedToId: assigneeUserId,
-      },
+  private getTeamFromServiceName(ownerId: string, service?: string) {
+    if (!service) return null;
+    return this.prisma.team.findFirst({
+      where: { ownerId, services: { has: service } },
+      select: { id: true },
     });
   }
 
@@ -253,18 +255,12 @@ export class IncidentsService {
       serviceName?: string;
       severity: string;
       status?: string;
-      team?: string;
     }
   ) {
-    const team =
-      alert.team &&
-      (await this.prisma.team.findFirst({
-        where: { ownerId, name: alert.team },
-        select: { id: true },
-      }));
+    const team = await this.getTeamFromServiceName(ownerId, alert.serviceName);
     if (!team) {
       this.logger.warn(
-        `Alert ${alertId} has dropped, no such team "${alert.team ?? ""}"`
+        `Alert ${alertId} has dropped, no team owns service "${alert.serviceName ?? ""}"`
       );
       return null;
     }
@@ -282,10 +278,8 @@ export class IncidentsService {
       },
     };
 
-    let incident = await this.prisma.incident.findUnique({
-      where,
-      select: { id: true },
-    });
+    const select = { id: true, teamId: true, assignedToId: true };
+    let incident = await this.prisma.incident.findUnique({ where, select });
     if (!incident) {
       if (alert.status === "resolved") return null;
       const onCall = await this.onCallService.getCurrentOnCall(
@@ -309,13 +303,14 @@ export class IncidentsService {
             ({ position }) => position === "PRIMARY"
           )?.id,
         },
-        select: { id: true },
+        select,
       });
     }
 
     await this.prisma.incidentAlert.create({
       data: { alertId, incidentId: incident.id },
     });
+    this.changed(incident);
     return incident.id;
   }
 
@@ -356,14 +351,15 @@ export class IncidentsService {
       },
     });
 
-    if (!note) return update;
-
-    const [updated] = await this.prisma.$transaction([
-      update,
-      this.prisma.incidentNote.create({
-        data: { incidentId, authorId: ownerId, content: note },
-      }),
-    ]);
+    const [updated] = note
+      ? await this.prisma.$transaction([
+          update,
+          this.prisma.incidentNote.create({
+            data: { incidentId, authorId: ownerId, content: note },
+          }),
+        ])
+      : [await update];
+    this.changed(updated);
     return updated;
   }
 
@@ -401,7 +397,11 @@ export class IncidentsService {
       throw new ConflictException("Incident is no longer open");
     }
 
-    return this.prisma.incident.findUnique({ where: { id: incidentId } });
+    const updated = await this.prisma.incident.findUnique({
+      where: { id: incidentId },
+    });
+    if (updated) this.changed(updated);
+    return updated;
   }
 
   async resolve(userId: string, incidentId: string) {
@@ -442,14 +442,18 @@ export class IncidentsService {
       throw new ConflictException("Incident is no longer acknowledged");
     }
 
-    return this.prisma.incident.findUnique({ where: { id: incidentId } });
+    const updated = await this.prisma.incident.findUnique({
+      where: { id: incidentId },
+    });
+    if (updated) this.changed(updated);
+    return updated;
   }
   @Cron(CronExpression.EVERY_MINUTE)
   async escalateUnacknowledged() {
     const openIncidents = await this.prisma.incident.findMany({
       where: {
         status: INCIDENT_STATUS.OPEN,
-        escalatedAt: null,
+        OR: [{ escalatedAt: null }, { assignedTo: { role: Role.ENGINEER } }],
       },
       include: { team: true },
       orderBy: { createdAt: "asc" },
@@ -461,7 +465,8 @@ export class IncidentsService {
         continue;
       }
       try {
-        const waited = Date.now() - incident.createdAt.getTime();
+        const waitingSince = incident.escalatedAt ?? incident.createdAt;
+        const waited = Date.now() - waitingSince.getTime();
         const escalationTimeout =
           incident.team.escalationTimeoutMinutes * 60 * 1000;
         if (incident.assignedToId && waited < escalationTimeout) {
@@ -478,7 +483,7 @@ export class IncidentsService {
             return engineer.position === "PRIMARY";
           });
           if (primary) {
-            await this.prisma.incident.updateMany({
+            const { count } = await this.prisma.incident.updateMany({
               where: {
                 id: incident.id,
                 status: INCIDENT_STATUS.OPEN,
@@ -486,6 +491,9 @@ export class IncidentsService {
               },
               data: { assignedToId: primary.id },
             });
+            if (count > 0) {
+              this.changed({ ...incident, assignedToId: primary.id });
+            }
           }
           continue;
         }
@@ -494,11 +502,14 @@ export class IncidentsService {
           return engineer.position === "SECONDARY";
         });
         const escalateToId =
-          secondary && secondary.id !== incident.assignedToId
+          !incident.escalatedAt &&
+          secondary &&
+          secondary.id !== incident.assignedToId
             ? secondary.id
             : incident.team.ownerId;
+        if (escalateToId === incident.assignedToId) continue;
 
-        await this.prisma.incident.updateMany({
+        const { count } = await this.prisma.incident.updateMany({
           where: {
             id: incident.id,
             status: INCIDENT_STATUS.OPEN,
@@ -507,6 +518,9 @@ export class IncidentsService {
 
           data: { assignedToId: escalateToId, escalatedAt: new Date() },
         });
+        if (count > 0) {
+          this.changed({ ...incident, assignedToId: escalateToId });
+        }
       } catch (error) {
         this.logger.error(`Failed to escalate incident ${incident.id}`, error);
       }

@@ -3,6 +3,7 @@ import { SignIn, SignUp } from "@/features/auth";
 import { DeliveryLog } from "@/features/delivery-log";
 import { Incidents } from "@/features/incidents";
 import { Integrations } from "@/features/integrations";
+import { Overview } from "@/features/overview";
 import { InvitePage } from "@/features/invite";
 import {
   AllMembers,
@@ -16,27 +17,31 @@ import { SettingPage } from "@/features/settings";
 import { Route, Routes } from "react-router";
 import { AppLayout } from "./AppLayout";
 import { GuestOnly } from "./GuestOnly";
-import { HomeRedirect } from "./HomeRedirect";
 import { MyTeam } from "@/features/my-team";
 import { MyUnavailabilities } from "@/features/my-unavailabilities";
 import { StatusPage } from "@/features/status";
 import { ProtectedRoute } from "./ProtectedRoute";
 import { RequireAuth } from "./RequireAuth";
 import { IncidentsDetails } from "@/features/incidents/pages";
+import { LandingPage, PrivacyPage, TermsPage } from "@/features/landing";
 
 export default function AppRoutes() {
   return (
     <Routes>
-      {/* Public — must stay outside RequireAuth */}
+      {/* Public pages */}
+      <Route path="/" element={<LandingPage />} />
       <Route path="/invite" element={<InvitePage />} />
       <Route path="/status" element={<StatusPage />} />
+      <Route path="/privacy" element={<PrivacyPage />} />
+      <Route path="/terms" element={<TermsPage />} />
+
       <Route element={<GuestOnly />}>
         <Route path="/login" element={<SignIn />} />
         <Route path="/signup" element={<SignUp />} />
       </Route>
+
       {/* Everything below requires being logged in */}
       <Route element={<RequireAuth />}>
-        <Route path="/" element={<HomeRedirect />} />
         {/* Manager only */}
         <Route element={<ProtectedRoute allowedRole="SRE" />}>
           <Route element={<AppLayout />}>
@@ -59,6 +64,7 @@ export default function AppRoutes() {
               path="/manager/time-off"
               element={<div>manage time-off</div>}
             />
+            <Route path="/manager/overview" element={<Overview />} />
             <Route path="/manager/incidents" element={<Incidents />} />
             <Route
               path="/manager/incidents/:id"

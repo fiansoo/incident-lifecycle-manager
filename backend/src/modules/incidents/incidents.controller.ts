@@ -7,13 +7,13 @@ import {
   Patch,
   Post,
   Query,
+  Req,
+  Sse,
 } from "@nestjs/common";
 import { Role } from "@/generated/prisma/enums";
-import { ActiveUser } from "@/common/decorators/active-user.decorator";
 import { Roles } from "@/common/decorators/roles.decorator";
-import type { ActiveUserData } from "@/common/interfaces/active-user.interface";
+import type { AuthRequest } from "@/common/interfaces/active-user.interface";
 import { apiResponse } from "@/common/utils/api-response";
-import { CreateIncidentDto } from "./dto/create-incident.dto";
 import { FindIncidentsDto } from "./dto/find-incidents.dto";
 import { CreateIncidentNoteDto } from "./dto/create-incident-note.dto";
 import { IncidentsService } from "./incidents.service";
@@ -27,7 +27,7 @@ export class IncidentsController {
   @Roles(Role.SRE, Role.ENGINEER)
   async findAll(
     @Query() query: FindIncidentsDto,
-    @ActiveUser() user: ActiveUserData
+    @Req() { user }: AuthRequest
   ) {
     const { data, total, nextCursor } = await this.incidentsService.findAll(
       user.sub,
@@ -37,11 +37,17 @@ export class IncidentsController {
     return apiResponse(data, { total, nextCursor });
   }
 
+  @Sse("events")
+  @Roles(Role.SRE, Role.ENGINEER)
+  events(@Req() { user }: AuthRequest) {
+    return this.incidentsService.events(user.sub);
+  }
+
   @Get(":id")
   @Roles(Role.SRE, Role.ENGINEER)
   async findOne(
     @Param("id", ParseUUIDPipe) id: string,
-    @ActiveUser() user: ActiveUserData
+    @Req() { user }: AuthRequest
   ) {
     const incident = await this.incidentsService.findOne(user.sub, id);
     return apiResponse(incident);
@@ -52,7 +58,7 @@ export class IncidentsController {
   async createNote(
     @Param("id", ParseUUIDPipe) id: string,
     @Body() createIncidentNoteDto: CreateIncidentNoteDto,
-    @ActiveUser() user: ActiveUserData
+    @Req() { user }: AuthRequest
   ) {
     const note = await this.incidentsService.createNote(
       user.sub,
@@ -62,25 +68,12 @@ export class IncidentsController {
     return apiResponse(note);
   }
 
-  @Post()
-  @Roles(Role.SRE)
-  async create(
-    @Body() createIncidentDto: CreateIncidentDto,
-    @ActiveUser() user: ActiveUserData
-  ) {
-    const incident = await this.incidentsService.create(
-      user.sub,
-      createIncidentDto
-    );
-    return apiResponse(incident);
-  }
-
   @Patch(":id/assignee")
   @Roles(Role.SRE)
   async reassign(
     @Param("id", ParseUUIDPipe) id: string,
     @Body() reassignIncidentDto: ReassignIncidentDto,
-    @ActiveUser() user: ActiveUserData
+    @Req() { user }: AuthRequest
   ) {
     const incident = await this.incidentsService.reassign(
       user.sub,
@@ -92,20 +85,20 @@ export class IncidentsController {
   }
 
   @Post(":id/acknowledge")
-  @Roles(Role.ENGINEER)
+  @Roles(Role.SRE, Role.ENGINEER)
   async acknowledge(
     @Param("id", ParseUUIDPipe) id: string,
-    @ActiveUser() user: ActiveUserData
+    @Req() { user }: AuthRequest
   ) {
     const incident = await this.incidentsService.acknowledge(user.sub, id);
     return apiResponse(incident);
   }
 
   @Post(":id/resolve")
-  @Roles(Role.ENGINEER)
+  @Roles(Role.SRE, Role.ENGINEER)
   async resolve(
     @Param("id", ParseUUIDPipe) id: string,
-    @ActiveUser() user: ActiveUserData
+    @Req() { user }: AuthRequest
   ) {
     const incident = await this.incidentsService.resolve(user.sub, id);
     return apiResponse(incident);
