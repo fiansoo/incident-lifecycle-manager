@@ -479,7 +479,7 @@ describe("IncidentsService", () => {
     await service.findAll("viewer-id", {
       service: "checkout-api",
       limit: 10,
-    } as never);
+    });
 
     const where = (
       findMany.mock.calls as unknown as Array<[{ where: { AND: unknown[] } }]>

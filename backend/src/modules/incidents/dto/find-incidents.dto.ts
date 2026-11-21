@@ -25,6 +25,10 @@ export class FindIncidentsDto {
   assigneeId?: string;
 
   @IsOptional()
+  @IsString()
+  service?: string;
+
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
