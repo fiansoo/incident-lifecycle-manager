@@ -110,6 +110,7 @@ export class IncidentsService {
         ...(query.status ? [{ status: query.status }] : []),
         ...(query.severity ? [{ severity: query.severity }] : []),
         ...(query.assigneeId ? [{ assignedToId: query.assigneeId }] : []),
+        ...(query.service !== undefined ? [{ service: query.service }] : []),
       ],
     };
 
