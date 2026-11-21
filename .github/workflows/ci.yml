@@ -80,7 +80,7 @@ jobs:
           context: ./backend
           push: false
           cache-from: type=gha,scope=backend-linux/amd64
-          cache-to: type=gha,scope=backend-linux/amd64,mode=max
+          cache-to: type=gha,scope=backend-linux/amd64,mode=max,ignore-error=true
 
       - name: Build Frontend Image
         uses: docker/build-push-action@v7
@@ -88,7 +88,7 @@ jobs:
           context: ./frontend
           push: false
           cache-from: type=gha,scope=frontend-linux/amd64
-          cache-to: type=gha,scope=frontend-linux/amd64,mode=max
+          cache-to: type=gha,scope=frontend-linux/amd64,mode=max,ignore-error=true
           build-args: |
             VITE_API_URL=${{ vars.VITE_API_URL || 'http://localhost:3000/api/v1' }}
             VITE_APP_NAME=${{ vars.VITE_APP_NAME || 'Incident Lifecycle Manager' }}

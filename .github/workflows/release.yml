@@ -13,8 +13,10 @@ jobs:
   publish-images:
     name: Release ${{ matrix.image }}
     if: >-
-      (github.event_name == 'pull_request' && github.event.pull_request.merged == true) ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && github.event.pull_request.merged == true))
+    cache-mode: write
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -80,7 +82,7 @@ jobs:
           tags: ${{ env.IMAGE_REF }}
           build-args: ${{ matrix.image == 'frontend' && env.FRONTEND_BUILD_ARGS || '' }}
           cache-from: type=gha,scope=${{ matrix.image }}-${{ env.IMAGE_PLATFORM }}
-          cache-to: type=gha,scope=${{ matrix.image }}-${{ env.IMAGE_PLATFORM }},mode=max
+          cache-to: type=gha,scope=${{ matrix.image }}-${{ env.IMAGE_PLATFORM }},mode=max,ignore-error=true
 
       - name: Report image vulnerabilities with Trivy
         uses: aquasecurity/trivy-action@v0.36.0
