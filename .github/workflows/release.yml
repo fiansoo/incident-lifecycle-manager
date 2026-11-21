@@ -1,0 +1,93 @@
+name: Publish Release Images
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  publish-images:
+    name: Publish ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: backend
+            context: ./backend
+            dockerfile: ./backend/Dockerfile
+          - image: frontend
+            context: ./frontend
+            dockerfile: ./frontend/Dockerfile
+          - image: migrate
+            context: .
+            dockerfile: ./infra/database/migrate/Dockerfile
+          - image: vault
+            context: ./infra/vault
+            dockerfile: ./infra/vault/Dockerfile
+          - image: postgres
+            context: .
+            dockerfile: ./infra/database/postgres/Dockerfile
+          - image: postgres-backup
+            context: .
+            dockerfile: ./infra/database/db-backup-service/Dockerfile
+          - image: grafana
+            context: .
+            dockerfile: ./infra/monitoring/grafana-image/Dockerfile
+          - image: postgres-exporter
+            context: .
+            dockerfile: ./infra/monitoring/postgres-exporter/Dockerfile
+          - image: waf
+            context: ./infra/waf
+            dockerfile: ./infra/waf/Dockerfile
+    env:
+      IMAGE_REF: ${{ vars.DOCKER_USERNAME }}/incident-${{ matrix.image }}:${{ github.sha }}
+      IMAGE_PLATFORM: ${{ vars.EC2_IMAGE_PLATFORM || 'linux/amd64' }}
+      FRONTEND_BUILD_ARGS: |
+        VITE_API_URL=${{ vars.VITE_API_URL }}
+        VITE_APP_NAME=${{ vars.VITE_APP_NAME }}
+    steps:
+      - name: Check out release commit
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up QEMU for arm64 builds
+        if: env.IMAGE_PLATFORM == 'linux/arm64'
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build and load image
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          platforms: ${{ env.IMAGE_PLATFORM }}
+          load: true
+          tags: ${{ env.IMAGE_REF }}
+          build-args: ${{ matrix.image == 'frontend' && env.FRONTEND_BUILD_ARGS || '' }}
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ env.IMAGE_PLATFORM }}
+          cache-to: type=gha,scope=${{ matrix.image }}-${{ env.IMAGE_PLATFORM }},mode=max
+
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE_REF }}
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ vars.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Push scanned image
+        run: docker push "$IMAGE_REF"

@@ -2,10 +2,10 @@ name: CI - Validate and Publish
 on:
   pull_request:
     branches:
-      - dev
       - main
   push:
-    branches: [dev, main]
+    branches: [main]
+
   workflow_dispatch:
 permissions:
   contents: read
@@ -66,6 +66,7 @@ jobs:
 
       - name: Run Build
         run: npm run build
+
   build-images:
     name: Build and Publish Docker Images
     needs: [test-backend, test-frontend]
@@ -99,33 +100,3 @@ jobs:
           build-args: |
             VITE_API_URL=${{ vars.VITE_API_URL }}
             VITE_APP_NAME=${{ vars.VITE_APP_NAME }}
-
-  # notify:
-  #   name: Notify Discord
-  #   needs: [test-backend, test-frontend, build-images]
-
-  #   if: always() && (github.event.action == 'opened' || github.event.action == 'synchronize')
-  #   runs-on: ubuntu-latest
-  #   steps:
-  #     - name: Send Discord Notification
-  #       run: |
-  #         STATUS="${{ needs.test.result }}"
-  #         if [ "$STATUS" = "success" ]; then
-  #           output="🟢 Tests Passed"
-  #         else
-  #           output="🔴 Tests Failed"
-  #         fi
-  #
-  #         curl -H "Content-Type: application/json" \
-  #           -X POST \
-  #           -d "{
-  #             \"embeds\": [{
-  #               \"title\": \"🔀 PR Activity ($output)\",
-  #               \"url\": \"${{ github.event.pull_request.html_url }}\",
-  #               \"fields\": [
-  #                 { \"name\": \"Title\", \"value\": \"${{ github.event.pull_request.title }}\" },
-  #                 { \"name\": \"Author\", \"value\": \"${{ github.actor }}\" }
-  #               ]
-  #             }]
-  #           }" \
-  #           ${{ secrets.DISCORD_WEBHOOK_URL }}
