@@ -10,6 +10,10 @@ on:
         description: Publish the built images to Docker Hub
         type: boolean
         default: false
+      deploy:
+        description: Deploy to EC2 after publishing (requires publish)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -107,3 +111,46 @@ jobs:
       - name: Push scanned image
         if: github.event_name == 'pull_request' || inputs.publish == true
         run: docker push "$IMAGE_REF"
+
+  deploy:
+    name: Deploy to EC2
+    needs: publish-images
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish && inputs.deploy
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: incident-production-deploy
+      cancel-in-progress: false
+    steps:
+      - name: Deploy the published release
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ github.sha }}
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          if [[ ! "$SERVER_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ || "$SERVER_USER" != deploy ||
+                -z "$SSH_PRIVATE_KEY" || -z "$SSH_KNOWN_HOSTS" ]]; then
+            echo "Configure SERVER_HOST, SERVER_USER=deploy, SSH_PRIVATE_KEY, and SSH_KNOWN_HOSTS." >&2
+            exit 1
+          fi
+
+          if [[ ! "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Expected a full release commit SHA." >&2
+            exit 1
+          fi
+
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+
+          ssh -n -o BatchMode=yes -o ConnectTimeout=15 -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
+            -o UserKnownHostsFile="$ssh_dir/known_hosts" -i "$ssh_dir/key" \
+            -l "$SERVER_USER" "$SERVER_HOST" \
+            sudo -n -u ubuntu /usr/local/sbin/deploy-incident "$RELEASE_SHA"
