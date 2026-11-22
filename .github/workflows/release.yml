@@ -122,17 +122,27 @@ jobs:
     concurrency:
       group: incident-production-deploy
       cancel-in-progress: false
+    env:
+      TAILSCALE_HOST: '100.120.112.80'
     steps:
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:github-ci
+          ping: ${{ env.TAILSCALE_HOST }}
+
       - name: Deploy the published release
         shell: bash
         env:
           RELEASE_SHA: ${{ github.sha }}
-          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          SSH_HOST_KEY_ALIAS: ${{ secrets.SERVER_HOST }}
           SERVER_USER: ${{ secrets.SERVER_USER }}
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
         run: |
-          if [[ ! "$SERVER_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ || "$SERVER_USER" != deploy ||
+          if [[ ! "$SSH_HOST_KEY_ALIAS" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ || "$SERVER_USER" != deploy ||
                 -z "$SSH_PRIVATE_KEY" || -z "$SSH_KNOWN_HOSTS" ]]; then
             echo "Configure SERVER_HOST, SERVER_USER=deploy, SSH_PRIVATE_KEY, and SSH_KNOWN_HOSTS." >&2
             exit 1
@@ -151,6 +161,7 @@ jobs:
 
           ssh -n -o BatchMode=yes -o ConnectTimeout=15 -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
+            -o HostKeyAlias="$SSH_HOST_KEY_ALIAS" \
             -o UserKnownHostsFile="$ssh_dir/known_hosts" -i "$ssh_dir/key" \
-            -l "$SERVER_USER" "$SERVER_HOST" \
+            -l "$SERVER_USER" "$TAILSCALE_HOST" \
             sudo -n -u ubuntu /usr/local/sbin/deploy-incident "$RELEASE_SHA"
