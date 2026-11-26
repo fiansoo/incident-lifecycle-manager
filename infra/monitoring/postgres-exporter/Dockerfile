@@ -1,6 +1,6 @@
 FROM quay.io/prometheuscommunity/postgres-exporter AS upstream
 
-FROM alpine:3.21
+FROM alpine:3.24
 RUN apk add --no-cache curl jq
 
 ENV POSTGRES_HOST=postgres \

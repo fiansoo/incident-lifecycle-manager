@@ -87,6 +87,7 @@ jobs:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
           platforms: ${{ env.IMAGE_PLATFORM }}
+          pull: true
           load: true
           tags: ${{ env.IMAGE_REF }}
           build-args: ${{ matrix.image == 'frontend' && env.FRONTEND_BUILD_ARGS || '' }}

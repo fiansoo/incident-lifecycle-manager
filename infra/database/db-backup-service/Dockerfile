@@ -1,6 +1,9 @@
 FROM postgres:18-alpine
 
-RUN apk add --no-cache bash curl jq
+# The backup scheduler does not invoke the upstream entrypoint or switch users.
+RUN apk upgrade --no-cache libxml2 \
+    && apk add --no-cache bash curl jq \
+    && rm -f /usr/local/bin/gosu
 
 WORKDIR /scripts
 

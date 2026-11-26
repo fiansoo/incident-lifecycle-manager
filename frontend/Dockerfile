@@ -13,7 +13,7 @@ ENV VITE_APP_NAME=${VITE_APP_NAME}
 ENV VITE_IMPORT_MAX_FILE_BYTES=${VITE_IMPORT_MAX_FILE_BYTES}
 RUN test -n "$VITE_API_URL" && test -n "$VITE_APP_NAME" && npm run build
 
-FROM nginx:1.27-alpine
+FROM nginx:1.30-alpine3.24
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html
 CMD ["nginx", "-g", "daemon off;"]

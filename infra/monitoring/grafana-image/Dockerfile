@@ -1,4 +1,4 @@
-FROM grafana/grafana:13.2.2
+FROM grafana/grafana:13.2.7
 
 USER root
 RUN apk add --no-cache curl jq

@@ -1,6 +1,6 @@
-FROM hashicorp/vault:1.18
+FROM hashicorp/vault:1.21.4
 
-RUN apk add --no-cache jq
+RUN apk upgrade --no-cache && apk add --no-cache jq
 
 ENV VAULT_ADDR=http://127.0.0.1:8200
 
