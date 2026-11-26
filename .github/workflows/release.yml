@@ -134,6 +134,7 @@ jobs:
           ping: ${{ env.TAILSCALE_HOST }}
 
       - name: Deploy the published release
+        id: deploy_release
         shell: bash
         env:
           RELEASE_SHA: ${{ github.sha }}
@@ -165,3 +166,28 @@ jobs:
             -o UserKnownHostsFile="$ssh_dir/known_hosts" -i "$ssh_dir/key" \
             -l "$SERVER_USER" "$TAILSCALE_HOST" \
             bash /opt/incident-lifecycle-manager-deploy/scripts/deploy.sh "$RELEASE_SHA"
+
+      - name: Notify Discord
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_DEPLOY_WEBHOOK }}
+          DEPLOY_OUTCOME: ${{ steps.deploy_release.outcome }}
+        run: |
+          if [[ "$DEPLOY_OUTCOME" == "success" ]]; then
+            curl --fail --silent --show-error --max-time 15 \
+            -X POST "$DISCORD_WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            -d '{"content":"✅ Production deployment succeeded","allowed_mentions":{"parse":[]}}'
+          elif [[ "$DEPLOY_OUTCOME" == "failure" ]]; then
+            curl --fail --silent --show-error --max-time 15 \
+            -X POST "$DISCORD_WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            -d '{"content":"❌ Deployment failed. Check workflow logs for rollback status.","allowed_mentions":{"parse":[]}}'
+          elif [[ "$DEPLOY_OUTCOME" == "skipped" ]]; then
+            curl --fail --silent --show-error --max-time 15 \
+              -X POST "$DISCORD_WEBHOOK_URL" \
+              -H "Content-Type: application/json" \
+              -d '{"content":"⚠️ Deployment did not run. Check earlier workflow steps.","allowed_mentions":{"parse":[]}}'
+          fi
