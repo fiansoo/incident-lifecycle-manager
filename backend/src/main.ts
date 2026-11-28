@@ -4,6 +4,7 @@ import { ConfigService } from "@nestjs/config";
 import { NestFactory } from "@nestjs/core";
 import cookieParser from "cookie-parser";
 
+// Load runtime secrets before constructing the application module.
 async function bootstrap() {
   await loadSecretsFromVault();
   const { AppModule } = await import("./app.module.js");
