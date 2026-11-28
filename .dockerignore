@@ -1,0 +1,17 @@
+.git/
+**/node_modules/
+**/dist/
+**/coverage/
+**/.nyc_output/
+**/.env
+**/.env.*
+**/*.log
+**/*.tsbuildinfo
+.vault/
+infra/vault/data/
+postgres-data/
+backups/
+backend/src/generated/
+backend/test/
+backend/**/*.spec.ts
+backend/**/*.test.ts
