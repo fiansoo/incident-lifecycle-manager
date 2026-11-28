@@ -4,12 +4,14 @@ on:
   pull_request:
     branches: [main]
     types: [closed]
+
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the built images to Docker Hub
+        description: Publish all built images to Docker Hub
         type: boolean
         default: false
+
       deploy:
         description: Deploy to EC2 after publishing (requires publish)
         type: boolean
@@ -23,41 +25,93 @@ jobs:
     name: Release ${{ matrix.image }}
     if: >-
       github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request' && github.event.pull_request.merged == true))
-    cache-mode: write
+      (
+        github.event_name == 'workflow_dispatch' ||
+        (
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.merged == true
+        )
+      )
+
+    permissions:
+      contents: read
+      pull-requests: read
+
     runs-on: ubuntu-latest
+
     strategy:
       fail-fast: false
       matrix:
         include:
           - image: backend
+            manifest_key: BACKEND_IMAGE
             context: ./backend
             dockerfile: ./backend/Dockerfile
+            paths: |
+              - 'backend/**'
+
           - image: frontend
+            manifest_key: FRONTEND_IMAGE
             context: ./frontend
             dockerfile: ./frontend/Dockerfile
+            paths: |
+              - 'frontend/**'
+
           - image: migrate
+            manifest_key: MIGRATE_IMAGE
             context: .
             dockerfile: ./infra/database/migrate/Dockerfile
+            paths: |
+              - 'backend/package*.json'
+              - 'backend/prisma.config.ts'
+              - 'backend/prisma/**'
+              - 'infra/vault/vault-fetch.sh'
+              - 'infra/database/migrate/**'
+              - '.dockerignore'
+
           - image: vault
+            manifest_key: VAULT_IMAGE
             context: ./infra/vault
             dockerfile: ./infra/vault/Dockerfile
+            paths: |
+              - 'infra/vault/**'
+
+          # Broad filters until these Dockerfiles' inputs are reviewed.
           - image: postgres
+            manifest_key: POSTGRES_IMAGE
             context: .
             dockerfile: ./infra/database/postgres/Dockerfile
+            paths: |
+              - '**'
+
           - image: postgres-backup
+            manifest_key: POSTGRES_BACKUP_IMAGE
             context: .
             dockerfile: ./infra/database/db-backup-service/Dockerfile
+            paths: |
+              - '**'
+
           - image: grafana
+            manifest_key: GRAFANA_IMAGE
             context: .
             dockerfile: ./infra/monitoring/grafana-image/Dockerfile
+            paths: |
+              - '**'
+
           - image: postgres-exporter
+            manifest_key: POSTGRES_EXPORTER_IMAGE
             context: .
             dockerfile: ./infra/monitoring/postgres-exporter/Dockerfile
+            paths: |
+              - '**'
+
           - image: waf
+            manifest_key: WAF_IMAGE
             context: ./infra/waf
             dockerfile: ./infra/waf/Dockerfile
+            paths: |
+              - 'infra/waf/**'
+
     env:
       RELEASE_SHA: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
       IMAGE_REF: ${{ vars.DOCKER_USERNAME || 'local' }}/incident-${{ matrix.image }}:${{ github.event.pull_request.merge_commit_sha || github.sha }}
@@ -65,23 +119,75 @@ jobs:
       FRONTEND_BUILD_ARGS: |
         VITE_API_URL=${{ vars.VITE_API_URL }}
         VITE_APP_NAME=${{ vars.VITE_APP_NAME }}
+
     steps:
+      - name: Validate release options
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUBLISH: ${{ inputs.publish }}
+          DEPLOY: ${{ inputs.deploy }}
+          DOCKER_USERNAME: ${{ vars.DOCKER_USERNAME }}
+        run: |
+          if [[ "$EVENT_NAME" == "workflow_dispatch" &&
+                "$DEPLOY" == "true" &&
+                "$PUBLISH" != "true" ]]; then
+            echo "Deploy requires publish=true." >&2
+            exit 1
+          fi
+
+          if [[ "$EVENT_NAME" == "pull_request" ||
+                "$PUBLISH" == "true" ]]; then
+            if [[ -z "$DOCKER_USERNAME" ]]; then
+              echo "Set the DOCKER_USERNAME repository variable." >&2
+              exit 1
+            fi
+          fi
+
       - name: Check out release commit
         uses: actions/checkout@v4
         with:
           ref: ${{ env.RELEASE_SHA }}
           persist-credentials: false
 
+      - name: Detect changes affecting this image
+        id: changes
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@v4
+        with:
+          filters: |
+            affected:
+              ${{ matrix.paths }}
+              - '.github/workflows/**'
+
+      - name: Decide whether to build
+        id: selection
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          AFFECTED: ${{ steps.changes.outputs.affected }}
+          IMAGE_NAME: ${{ matrix.image }}
+        run: |
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ||
+                "$AFFECTED" == "true" ]]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping $IMAGE_NAME: no matching files changed."
+          fi
+
       - name: Set up QEMU for arm64 builds
-        if: env.IMAGE_PLATFORM == 'linux/arm64'
+        if: >-
+          steps.selection.outputs.build == 'true' &&
+          env.IMAGE_PLATFORM == 'linux/arm64'
         uses: docker/setup-qemu-action@v3
         with:
           platforms: arm64
 
       - name: Set up Docker Buildx
+        if: steps.selection.outputs.build == 'true'
         uses: docker/setup-buildx-action@v4
 
       - name: Build and load image
+        if: steps.selection.outputs.build == 'true'
         uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
@@ -95,6 +201,7 @@ jobs:
           cache-to: type=gha,scope=${{ matrix.image }}-${{ env.IMAGE_PLATFORM }},mode=max,ignore-error=true
 
       - name: Report image vulnerabilities with Trivy
+        if: steps.selection.outputs.build == 'true'
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ env.IMAGE_REF }}
@@ -103,29 +210,126 @@ jobs:
           exit-code: "0"
 
       - name: Log in to Docker Hub
-        if: github.event_name == 'pull_request' || inputs.publish == true
+        if: >-
+          steps.selection.outputs.build == 'true' &&
+          (github.event_name == 'pull_request' || inputs.publish == true)
         uses: docker/login-action@v4
         with:
           username: ${{ vars.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
-      - name: Push scanned image
-        if: github.event_name == 'pull_request' || inputs.publish == true
-        run: docker push "$IMAGE_REF"
+      - name: Push image and record reference
+        if: >-
+          steps.selection.outputs.build == 'true' &&
+          (github.event_name == 'pull_request' || inputs.publish == true)
+        env:
+          MANIFEST_KEY: ${{ matrix.manifest_key }}
+          IMAGE_NAME: ${{ matrix.image }}
+        run: |
+          docker push "$IMAGE_REF"
+
+          mkdir -p image-refs
+          printf '%s=%s\n' "$MANIFEST_KEY" "$IMAGE_REF" \
+            > "image-refs/$IMAGE_NAME.env"
+
+      - name: Upload published image reference
+        if: >-
+          steps.selection.outputs.build == 'true' &&
+          (github.event_name == 'pull_request' || inputs.publish == true)
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-ref-${{ github.run_attempt }}-${{ matrix.image }}
+          path: image-refs/${{ matrix.image }}.env
+          if-no-files-found: error
+          retention-days: 7
 
   deploy:
     name: Deploy to EC2
     needs: publish-images
-    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish && inputs.deploy
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.publish &&
+      inputs.deploy
+
     permissions: {}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+
     concurrency:
       group: incident-production-deploy
       cancel-in-progress: false
+
     env:
       TAILSCALE_HOST: "100.120.112.80"
+
     steps:
+      - name: Download published image references
+        uses: actions/download-artifact@v4
+        with:
+          pattern: image-ref-${{ github.run_attempt }}-*
+          path: image-refs
+          merge-multiple: true
+
+      - name: Create updates manifest
+        env:
+          DOCKER_USERNAME: ${{ vars.DOCKER_USERNAME }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          images = {
+              "BACKEND_IMAGE": "backend",
+              "FRONTEND_IMAGE": "frontend",
+              "MIGRATE_IMAGE": "migrate",
+              "VAULT_IMAGE": "vault",
+              "POSTGRES_IMAGE": "postgres",
+              "POSTGRES_BACKUP_IMAGE": "postgres-backup",
+              "GRAFANA_IMAGE": "grafana",
+              "POSTGRES_EXPORTER_IMAGE": "postgres-exporter",
+              "WAF_IMAGE": "waf",
+          }
+
+          username = os.environ["DOCKER_USERNAME"]
+          sha = os.environ["RELEASE_SHA"]
+          entries = {}
+
+          for file in sorted(Path("image-refs").glob("*.env")):
+              for line in file.read_text().splitlines():
+                  if not line.strip():
+                      continue
+
+                  key, separator, value = line.partition("=")
+
+                  if not separator or key not in images:
+                      raise SystemExit(f"Invalid manifest entry in {file}")
+
+                  if key in entries:
+                      raise SystemExit(f"Duplicate manifest key: {key}")
+
+                  expected = f"{username}/incident-{images[key]}:{sha}"
+
+                  if value != expected:
+                      raise SystemExit(f"Unexpected image reference for {key}")
+
+                  entries[key] = value
+
+          # Manual runs build all nine custom images in this version.
+          missing = images.keys() - entries.keys()
+          if missing:
+              raise SystemExit(
+                  f"Missing published images: {', '.join(sorted(missing))}"
+              )
+
+          Path("updates.env").write_text(
+              "".join(f"{key}={entries[key]}\n" for key in sorted(entries))
+          )
+
+          print(f"Prepared updates.env with {len(entries)} images.")
+          PY
+
       - name: Connect to Tailscale
         uses: tailscale/github-action@v4
         with:
@@ -138,35 +342,54 @@ jobs:
         id: deploy_release
         shell: bash
         env:
-          RELEASE_SHA: ${{ github.sha }}
           SSH_HOST_KEY_ALIAS: ${{ secrets.SERVER_HOST }}
           SERVER_USER: ${{ secrets.SERVER_USER }}
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
         run: |
-          if [[ ! "$SSH_HOST_KEY_ALIAS" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ || "$SERVER_USER" != deploy ||
-                -z "$SSH_PRIVATE_KEY" || -z "$SSH_KNOWN_HOSTS" ]]; then
-            echo "Configure SERVER_HOST, SERVER_USER=deploy, SSH_PRIVATE_KEY, and SSH_KNOWN_HOSTS." >&2
+          set -euo pipefail
+
+          if [[ ! "$SSH_HOST_KEY_ALIAS" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ||
+                "$SERVER_USER" != "deploy" ||
+                -z "$SSH_PRIVATE_KEY" ||
+                -z "$SSH_KNOWN_HOSTS" ]]; then
+            echo "Check SSH secrets and SERVER_USER=deploy." >&2
             exit 1
           fi
 
-          if [[ ! "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "Expected a full release commit SHA." >&2
+          [[ -s updates.env ]] || {
+            echo "updates.env is missing or empty." >&2
             exit 1
-          fi
+          }
 
           umask 077
           ssh_dir=$(mktemp -d)
           trap 'rm -rf -- "$ssh_dir"' EXIT
+
           printf '%s\n' "$SSH_PRIVATE_KEY" > "$ssh_dir/key"
           printf '%s\n' "$SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
 
-          ssh -n -o BatchMode=yes -o ConnectTimeout=15 -o IdentitiesOnly=yes \
-            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
-            -o HostKeyAlias="$SSH_HOST_KEY_ALIAS" \
-            -o UserKnownHostsFile="$ssh_dir/known_hosts" -i "$ssh_dir/key" \
+          ssh_options=(
+            -o BatchMode=yes
+            -o ConnectTimeout=15
+            -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes
+            -o GlobalKnownHostsFile=/dev/null
+            -o "HostKeyAlias=$SSH_HOST_KEY_ALIAS"
+            -o "UserKnownHostsFile=$ssh_dir/known_hosts"
+            -i "$ssh_dir/key"
+          )
+
+          remote_manifest="/opt/incident-lifecycle-manager-deploy/release/updates-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.env"
+
+          scp "${ssh_options[@]}" \
+            updates.env \
+            "$SERVER_USER@$TAILSCALE_HOST:$remote_manifest"
+
+          # Preserve the deployment exit code even after removing the upload.
+          ssh -n "${ssh_options[@]}" \
             -l "$SERVER_USER" "$TAILSCALE_HOST" \
-            bash /opt/incident-lifecycle-manager-deploy/scripts/deploy.sh "$RELEASE_SHA"
+            "bash /opt/incident-lifecycle-manager-deploy/scripts/deploy.sh '$remote_manifest'; result=\$?; rm -f -- '$remote_manifest'; exit \$result"
 
       - name: Notify Discord
         if: ${{ !cancelled() }}
@@ -175,20 +398,47 @@ jobs:
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_DEPLOY_WEBHOOK }}
           DEPLOY_OUTCOME: ${{ steps.deploy_release.outcome }}
+          RELEASE_SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [[ "$DEPLOY_OUTCOME" == "success" ]]; then
-            curl --fail --silent --show-error --max-time 15 \
-            -X POST "$DISCORD_WEBHOOK_URL" \
-            -H "Content-Type: application/json" \
-            -d '{"content":"✅ Production deployment succeeded","allowed_mentions":{"parse":[]}}'
-          elif [[ "$DEPLOY_OUTCOME" == "failure" ]]; then
-            curl --fail --silent --show-error --max-time 15 \
-            -X POST "$DISCORD_WEBHOOK_URL" \
-            -H "Content-Type: application/json" \
-            -d '{"content":"❌ Deployment failed. Check workflow logs for rollback status.","allowed_mentions":{"parse":[]}}'
-          elif [[ "$DEPLOY_OUTCOME" == "skipped" ]]; then
-            curl --fail --silent --show-error --max-time 15 \
-              -X POST "$DISCORD_WEBHOOK_URL" \
-              -H "Content-Type: application/json" \
-              -d '{"content":"⚠️ Deployment did not run. Check earlier workflow steps.","allowed_mentions":{"parse":[]}}'
+          if [[ -z "$DISCORD_WEBHOOK_URL" ]]; then
+            echo "DISCORD_DEPLOY_WEBHOOK is missing." >&2
+            exit 1
           fi
+
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          messages = {
+              "success": "✅ Production deployment succeeded.",
+              "failure": (
+                  "❌ Deployment failed. Check logs for rollback status."
+              ),
+              "skipped": (
+                  "⚠️ Deployment did not run. Check earlier workflow steps."
+              ),
+          }
+
+          outcome = os.environ["DEPLOY_OUTCOME"]
+          message = messages.get(outcome, f"Deployment outcome: {outcome}")
+
+          content = (
+              f"{message}\n"
+              f"Release: {os.environ['RELEASE_SHA'][:12]}\n"
+              f"Logs: {os.environ['RUN_URL']}"
+          )
+
+          Path("discord-payload.json").write_text(
+              json.dumps({
+                  "content": content,
+                  "allowed_mentions": {"parse": []},
+              })
+          )
+          PY
+
+          curl --fail --silent --show-error --max-time 15 \
+            -X POST "$DISCORD_WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            --data-binary @discord-payload.json
