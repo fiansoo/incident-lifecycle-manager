@@ -65,30 +65,84 @@ jobs:
         run: npm run build
 
   build-images:
-    name: Build Application Images
+    name: Build ${{ matrix.image }} Image
     needs: [test-backend, test-frontend]
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: backend
+            context: ./backend
+            dockerfile: ./backend/Dockerfile
+          - image: frontend
+            context: ./frontend
+            dockerfile: ./frontend/Dockerfile
+          - image: migrate
+            context: .
+            dockerfile: ./infra/database/migrate/Dockerfile
+          - image: vault
+            context: ./infra/vault
+            dockerfile: ./infra/vault/Dockerfile
+          - image: postgres
+            context: .
+            dockerfile: ./infra/database/postgres/Dockerfile
+          - image: postgres-backup
+            context: .
+            dockerfile: ./infra/database/db-backup-service/Dockerfile
+          - image: grafana
+            context: .
+            dockerfile: ./infra/monitoring/grafana-image/Dockerfile
+          - image: postgres-exporter
+            context: .
+            dockerfile: ./infra/monitoring/postgres-exporter/Dockerfile
+          - image: waf
+            context: ./infra/waf
+            dockerfile: ./infra/waf/Dockerfile
+    env:
+      FRONTEND_BUILD_ARGS: |
+        VITE_API_URL=${{ vars.VITE_API_URL || 'http://localhost:3000/api/v1' }}
+        VITE_APP_NAME=${{ vars.VITE_APP_NAME || 'Incident Lifecycle Manager' }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+
+      - name: Detect changes affecting this image
+        id: changes
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@v4
+        with:
+          filters: .github/filters/release-images.yaml
+          predicate-quantifier: some-with-excludes
+
+      - name: Decide whether to build
+        id: selection
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          AFFECTED: ${{ steps.changes.outputs[matrix.image] }}
+          IMAGE_NAME: ${{ matrix.image }}
+        run: |
+          if [[ "$EVENT_NAME" == "workflow_dispatch" || "$AFFECTED" == "true" ]]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping $IMAGE_NAME: no matching files changed."
+          fi
+
       - name: Set up Docker Buildx
+        if: steps.selection.outputs.build == 'true'
         uses: docker/setup-buildx-action@v4
 
-      - name: Build Backend Image
+      - name: Build affected image without publishing
+        if: steps.selection.outputs.build == 'true'
         uses: docker/build-push-action@v7
         with:
-          context: ./backend
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
           push: false
-          cache-from: type=gha,scope=backend-linux/amd64
-          cache-to: type=gha,scope=backend-linux/amd64,mode=max,ignore-error=true
-
-      - name: Build Frontend Image
-        uses: docker/build-push-action@v7
-        with:
-          context: ./frontend
-          push: false
-          cache-from: type=gha,scope=frontend-linux/amd64
-          cache-to: type=gha,scope=frontend-linux/amd64,mode=max,ignore-error=true
-          build-args: |
-            VITE_API_URL=${{ vars.VITE_API_URL || 'http://localhost:3000/api/v1' }}
-            VITE_APP_NAME=${{ vars.VITE_APP_NAME || 'Incident Lifecycle Manager' }}
+          build-args: ${{ matrix.image == 'frontend' && env.FRONTEND_BUILD_ARGS || '' }}
+          cache-from: type=gha,scope=${{ matrix.image }}-linux/amd64
+          cache-to: type=gha,scope=${{ matrix.image }}-linux/amd64,mode=max,ignore-error=true
