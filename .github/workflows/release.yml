@@ -3,7 +3,7 @@ name: Release Images
 on:
   pull_request:
     branches: [main]
-    types: [closed]
+    types: [opened, synchronize, reopened, closed]
 
   workflow_dispatch:
     inputs:
@@ -21,17 +21,60 @@ permissions:
   contents: read
 
 jobs:
+  preview-image-selection:
+    name: Preview image selection
+    if: github.event_name == 'pull_request' && github.event.action != 'closed'
+    permissions:
+      contents: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out pull request
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Detect affected images
+        id: changes
+        uses: dorny/paths-filter@v4
+        with:
+          filters: .github/filters/release-images.yaml
+          predicate-quantifier: some-with-excludes
+
+      - name: Report selected images
+        env:
+          BACKEND: ${{ steps.changes.outputs.backend }}
+          FRONTEND: ${{ steps.changes.outputs.frontend }}
+          MIGRATE: ${{ steps.changes.outputs.migrate }}
+          VAULT: ${{ steps.changes.outputs.vault }}
+          POSTGRES: ${{ steps.changes.outputs.postgres }}
+          POSTGRES_BACKUP: ${{ steps.changes.outputs.postgres-backup }}
+          GRAFANA: ${{ steps.changes.outputs.grafana }}
+          POSTGRES_EXPORTER: ${{ steps.changes.outputs.postgres-exporter }}
+          WAF: ${{ steps.changes.outputs.waf }}
+        run: |
+          {
+            echo '## Release image filter preview'
+            echo '| Image | Selected |'
+            echo '|---|---|'
+            printf '| backend | %s |\n' "$BACKEND"
+            printf '| frontend | %s |\n' "$FRONTEND"
+            printf '| migrate | %s |\n' "$MIGRATE"
+            printf '| vault | %s |\n' "$VAULT"
+            printf '| postgres | %s |\n' "$POSTGRES"
+            printf '| postgres-backup | %s |\n' "$POSTGRES_BACKUP"
+            printf '| grafana | %s |\n' "$GRAFANA"
+            printf '| postgres-exporter | %s |\n' "$POSTGRES_EXPORTER"
+            printf '| waf | %s |\n' "$WAF"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   publish-images:
     name: Release ${{ matrix.image }}
     if: >-
-      github.ref == 'refs/heads/main' &&
-      (
-        github.event_name == 'workflow_dispatch' ||
-        (
-          github.event_name == 'pull_request' &&
-          github.event.pull_request.merged == true
-        )
-      )
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.base.ref == 'main' &&
+       github.event.pull_request.merged == true)
 
     permissions:
       contents: read
@@ -47,70 +90,46 @@ jobs:
             manifest_key: BACKEND_IMAGE
             context: ./backend
             dockerfile: ./backend/Dockerfile
-            paths: |
-              - 'backend/**'
 
           - image: frontend
             manifest_key: FRONTEND_IMAGE
             context: ./frontend
             dockerfile: ./frontend/Dockerfile
-            paths: |
-              - 'frontend/**'
 
           - image: migrate
             manifest_key: MIGRATE_IMAGE
             context: .
             dockerfile: ./infra/database/migrate/Dockerfile
-            paths: |
-              - 'backend/package*.json'
-              - 'backend/prisma.config.ts'
-              - 'backend/prisma/**'
-              - 'infra/vault/vault-fetch.sh'
-              - 'infra/database/migrate/**'
-              - '.dockerignore'
 
           - image: vault
             manifest_key: VAULT_IMAGE
             context: ./infra/vault
             dockerfile: ./infra/vault/Dockerfile
-            paths: |
-              - 'infra/vault/**'
 
-          # Broad filters until these Dockerfiles' inputs are reviewed.
           - image: postgres
             manifest_key: POSTGRES_IMAGE
             context: .
             dockerfile: ./infra/database/postgres/Dockerfile
-            paths: |
-              - '**'
 
           - image: postgres-backup
             manifest_key: POSTGRES_BACKUP_IMAGE
             context: .
             dockerfile: ./infra/database/db-backup-service/Dockerfile
-            paths: |
-              - '**'
 
           - image: grafana
             manifest_key: GRAFANA_IMAGE
             context: .
             dockerfile: ./infra/monitoring/grafana-image/Dockerfile
-            paths: |
-              - '**'
 
           - image: postgres-exporter
             manifest_key: POSTGRES_EXPORTER_IMAGE
             context: .
             dockerfile: ./infra/monitoring/postgres-exporter/Dockerfile
-            paths: |
-              - '**'
 
           - image: waf
             manifest_key: WAF_IMAGE
             context: ./infra/waf
             dockerfile: ./infra/waf/Dockerfile
-            paths: |
-              - 'infra/waf/**'
 
     env:
       RELEASE_SHA: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
@@ -154,16 +173,14 @@ jobs:
         if: github.event_name == 'pull_request'
         uses: dorny/paths-filter@v4
         with:
-          filters: |
-            affected:
-              ${{ matrix.paths }}
-              - '.github/workflows/**'
+          filters: .github/filters/release-images.yaml
+          predicate-quantifier: some-with-excludes
 
       - name: Decide whether to build
         id: selection
         env:
           EVENT_NAME: ${{ github.event_name }}
-          AFFECTED: ${{ steps.changes.outputs.affected }}
+          AFFECTED: ${{ steps.changes.outputs[matrix.image] }}
           IMAGE_NAME: ${{ matrix.image }}
         run: |
           if [[ "$EVENT_NAME" == "workflow_dispatch" ||
