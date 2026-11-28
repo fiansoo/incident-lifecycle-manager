@@ -1,0 +1,92 @@
+# These filters describe files that can change the contents of each image.
+# release.yml changes can alter the build, scan, or publication behavior, so
+# they deliberately select every image. The filter file selects every image
+# too, ensuring changes to this map are exercised by the next merged PR.
+backend:
+  - 'backend/**'
+  - '.github/workflows/release.yml'
+  - '.github/filters/release-images.yaml'
+  - '!backend/node_modules/**'
+  - '!backend/dist/**'
+  - '!backend/.env'
+  - '!backend/.env.*'
+  - '!backend/.git/**'
+  - '!backend/**/*.log'
+  - '!backend/coverage/**'
+  - '!backend/.nyc_output/**'
+  - '!backend/test/**'
+  - '!backend/**/*.spec.ts'
+  - '!backend/**/*.test.ts'
+  - '!backend/**/*.tsbuildinfo'
+  - '!backend/src/generated/**'
+
+frontend:
+  - 'frontend/**'
+  - '.github/workflows/release.yml'
+  - '.github/filters/release-images.yaml'
+  - '!frontend/node_modules/**'
+  - '!frontend/dist/**'
+  - '!frontend/dist-ssr/**'
+  - '!frontend/coverage/**'
+  - '!frontend/.git/**'
+  - '!frontend/.env'
+  - '!frontend/.env.*'
+  - '!frontend/**/*.local'
+  - '!frontend/**/*.log'
+  - '!frontend/**/*.tsbuildinfo'
+
+migrate:
+  - 'infra/database/migrate/**'
+  - 'infra/vault/vault-fetch.sh'
+  - 'backend/package.json'
+  - 'backend/package-lock.json'
+  - 'backend/prisma.config.ts'
+  - 'backend/prisma/**'
+  - '.dockerignore'
+  - '.github/workflows/release.yml'
+  - '.github/filters/release-images.yaml'
+
+vault:
+  - 'infra/vault/Dockerfile'
+  - 'infra/vault/config.hcl'
+  - 'infra/vault/init.sh'
+  - 'infra/vault/policies/**'
+  - 'infra/vault/.dockerignore'
+  - '.github/workflows/release.yml'
+  - '.github/filters/release-images.yaml'
+
+postgres:
+  - 'infra/database/postgres/**'
+  - 'infra/vault/vault-fetch.sh'
+  - '.dockerignore'
+  - '.github/workflows/release.yml'
+  - '.github/filters/release-images.yaml'
+
+postgres-backup:
+  - 'infra/database/db-backup-service/**'
+  - 'infra/vault/vault-fetch.sh'
+  - '.dockerignore'
+  - '.github/workflows/release.yml'
+  - '.github/filters/release-images.yaml'
+
+grafana:
+  - 'infra/monitoring/grafana-image/**'
+  - 'infra/vault/vault-fetch.sh'
+  - '.dockerignore'
+  - '.github/workflows/release.yml'
+  - '.github/filters/release-images.yaml'
+
+postgres-exporter:
+  - 'infra/monitoring/postgres-exporter/**'
+  - 'infra/vault/vault-fetch.sh'
+  - '.dockerignore'
+  - '.github/workflows/release.yml'
+  - '.github/filters/release-images.yaml'
+
+waf:
+  - 'infra/waf/Dockerfile'
+  - 'infra/waf/default.conf'
+  - 'infra/waf/modsecurity.conf'
+  - 'infra/waf/.dockerignore'
+  - '.github/workflows/release.yml'
+  - '.github/filters/release-images.yaml'
