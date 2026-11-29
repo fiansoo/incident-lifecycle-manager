@@ -28,6 +28,7 @@ jobs:
       contents: read
       pull-requests: read
     runs-on: ubuntu-latest
+
     steps:
       - name: Check out pull request
         uses: actions/checkout@v4
@@ -48,9 +49,9 @@ jobs:
           MIGRATE: ${{ steps.changes.outputs.migrate }}
           VAULT: ${{ steps.changes.outputs.vault }}
           POSTGRES: ${{ steps.changes.outputs.postgres }}
-          POSTGRES_BACKUP: ${{ steps.changes.outputs.postgres-backup }}
+          POSTGRES_BACKUP: ${{ steps.changes.outputs['postgres-backup'] }}
           GRAFANA: ${{ steps.changes.outputs.grafana }}
-          POSTGRES_EXPORTER: ${{ steps.changes.outputs.postgres-exporter }}
+          POSTGRES_EXPORTER: ${{ steps.changes.outputs['postgres-exporter'] }}
           WAF: ${{ steps.changes.outputs.waf }}
         run: |
           {
@@ -71,8 +72,10 @@ jobs:
   publish-images:
     name: Release ${{ matrix.image }}
     if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' &&
+       github.ref == 'refs/heads/main') ||
       (github.event_name == 'pull_request' &&
+       github.event.action == 'closed' &&
        github.event.pull_request.base.ref == 'main' &&
        github.event.pull_request.merged == true)
 
@@ -264,10 +267,18 @@ jobs:
     name: Deploy to EC2
     needs: publish-images
     if: >-
-      github.ref == 'refs/heads/main' &&
-      github.event_name == 'workflow_dispatch' &&
-      inputs.publish &&
-      inputs.deploy
+      (
+        github.event_name == 'pull_request' &&
+        github.event.action == 'closed' &&
+        github.event.pull_request.base.ref == 'main' &&
+        github.event.pull_request.merged == true
+      ) ||
+      (
+        github.event_name == 'workflow_dispatch' &&
+        github.ref == 'refs/heads/main' &&
+        inputs.publish &&
+        inputs.deploy
+      )
 
     permissions: {}
     runs-on: ubuntu-latest
@@ -289,9 +300,11 @@ jobs:
           merge-multiple: true
 
       - name: Create updates manifest
+        id: manifest
         env:
           DOCKER_USERNAME: ${{ vars.DOCKER_USERNAME }}
-          RELEASE_SHA: ${{ github.sha }}
+          RELEASE_SHA: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           python3 - <<'PY'
           import os
@@ -333,12 +346,22 @@ jobs:
 
                   entries[key] = value
 
-          # Manual runs build all nine custom images in this version.
-          missing = images.keys() - entries.keys()
-          if missing:
-              raise SystemExit(
-                  f"Missing published images: {', '.join(sorted(missing))}"
-              )
+          # Manual runs build all nine images.
+          if os.environ["EVENT_NAME"] == "workflow_dispatch":
+              missing = images.keys() - entries.keys()
+              if missing:
+                  raise SystemExit(
+                      f"Missing published images: {', '.join(sorted(missing))}"
+                  )
+
+          has_updates = bool(entries)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"has_updates={str(has_updates).lower()}\n")
+
+          if not has_updates:
+              print("No image updates; skipping deployment.")
+              raise SystemExit(0)
 
           Path("updates.env").write_text(
               "".join(f"{key}={entries[key]}\n" for key in sorted(entries))
@@ -348,6 +371,7 @@ jobs:
           PY
 
       - name: Connect to Tailscale
+        if: steps.manifest.outputs.has_updates == 'true'
         uses: tailscale/github-action@v4
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
@@ -357,6 +381,7 @@ jobs:
 
       - name: Deploy the published release
         id: deploy_release
+        if: steps.manifest.outputs.has_updates == 'true'
         shell: bash
         env:
           SSH_HOST_KEY_ALIAS: ${{ secrets.SERVER_HOST }}
@@ -403,19 +428,19 @@ jobs:
             updates.env \
             "$SERVER_USER@$TAILSCALE_HOST:$remote_manifest"
 
-          # Preserve the deployment exit code even after removing the upload.
+          # Preserve the deployment exit code after removing the upload.
           ssh -n "${ssh_options[@]}" \
             -l "$SERVER_USER" "$TAILSCALE_HOST" \
             "bash /opt/incident-lifecycle-manager-deploy/scripts/deploy.sh '$remote_manifest'; result=\$?; rm -f -- '$remote_manifest'; exit \$result"
 
       - name: Notify Discord
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (steps.manifest.outputs.has_updates == 'true' || failure()) }}
         continue-on-error: true
         timeout-minutes: 1
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_DEPLOY_WEBHOOK }}
           DEPLOY_OUTCOME: ${{ steps.deploy_release.outcome }}
-          RELEASE_SHA: ${{ github.sha }}
+          RELEASE_SHA: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [[ -z "$DISCORD_WEBHOOK_URL" ]]; then
