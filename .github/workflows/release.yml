@@ -227,7 +227,8 @@ jobs:
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: arn:aws:iam::381904000835:role/github-actions-ecr-push
-          aws-region: ${{ env.AWS_REGION }}
+          aws-region: ${{ env.AWS_REGION || 'eu-north-1' }}
+          audience: sts.amazonaws.com
 
       - name: Log in to Amazon ECR
         id: login-ecr
