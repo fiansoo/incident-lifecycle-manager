@@ -19,6 +19,8 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
+  id-token: write
 
 jobs:
   preview-image-selection:
@@ -82,6 +84,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      id-token: write
 
     runs-on: ubuntu-latest
 
@@ -136,7 +139,7 @@ jobs:
 
     env:
       RELEASE_SHA: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
-      IMAGE_REF: ${{ vars.DOCKER_USERNAME || 'local' }}/incident-${{ matrix.image }}:${{ github.event.pull_request.merge_commit_sha || github.sha }}
+      IMAGE_REF: 381904000835.dkr.ecr.eu-north-1.amazonaws.com/incident-${{ matrix.image }}:${{ github.event.pull_request.merge_commit_sha || github.sha }}
       IMAGE_PLATFORM: ${{ vars.EC2_IMAGE_PLATFORM || 'linux/amd64' }}
       FRONTEND_BUILD_ARGS: |
         VITE_API_URL=${{ vars.VITE_API_URL }}
@@ -148,21 +151,12 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PUBLISH: ${{ inputs.publish }}
           DEPLOY: ${{ inputs.deploy }}
-          DOCKER_USERNAME: ${{ vars.DOCKER_USERNAME }}
         run: |
           if [[ "$EVENT_NAME" == "workflow_dispatch" &&
                 "$DEPLOY" == "true" &&
                 "$PUBLISH" != "true" ]]; then
             echo "Deploy requires publish=true." >&2
             exit 1
-          fi
-
-          if [[ "$EVENT_NAME" == "pull_request" ||
-                "$PUBLISH" == "true" ]]; then
-            if [[ -z "$DOCKER_USERNAME" ]]; then
-              echo "Set the DOCKER_USERNAME repository variable." >&2
-              exit 1
-            fi
           fi
 
       - name: Check out release commit
@@ -229,14 +223,15 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: "0"
 
-      - name: Log in to Docker Hub
-        if: >-
-          steps.selection.outputs.build == 'true' &&
-          (github.event_name == 'pull_request' || inputs.publish == true)
-        uses: docker/login-action@v4
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
         with:
-          username: ${{ vars.DOCKER_USERNAME }}
-          password: ${{ secrets.DOCKER_PASSWORD }}
+          role-to-assume: arn:aws:iam::381904000835:role/github-actions-ecr-push
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
 
       - name: Push image and record reference
         if: >-
@@ -302,7 +297,6 @@ jobs:
       - name: Create updates manifest
         id: manifest
         env:
-          DOCKER_USERNAME: ${{ vars.DOCKER_USERNAME }}
           RELEASE_SHA: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
@@ -322,7 +316,6 @@ jobs:
               "WAF_IMAGE": "waf",
           }
 
-          username = os.environ["DOCKER_USERNAME"]
           sha = os.environ["RELEASE_SHA"]
           entries = {}
 
@@ -339,8 +332,7 @@ jobs:
                   if key in entries:
                       raise SystemExit(f"Duplicate manifest key: {key}")
 
-                  expected = f"{username}/incident-{images[key]}:{sha}"
-
+                  expected = f"381904000835.dkr.ecr.eu-north-1.amazonaws.com/incident-{images[key]}:{sha}"
                   if value != expected:
                       raise SystemExit(f"Unexpected image reference for {key}")
 
