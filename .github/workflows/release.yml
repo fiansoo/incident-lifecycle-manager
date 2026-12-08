@@ -241,8 +241,17 @@ jobs:
         env:
           MANIFEST_KEY: ${{ matrix.manifest_key }}
           IMAGE_NAME: ${{ matrix.image }}
+          IMAGE_TAG: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
         run: |
-          docker push "$IMAGE_REF"
+          REPO_NAME="incident-${IMAGE_NAME}"
+          if aws ecr describe-images \
+            --region eu-north-1 \
+            --repository-name "$REPO_NAME" \
+            --image-ids "imageTag=$IMAGE_TAG" >/dev/null 2>&1; then
+            echo "Tag $IMAGE_TAG already exists in $REPO_NAME; skipping push."
+          else
+            docker push "$IMAGE_REF"
+          fi
 
           mkdir -p image-refs
           printf '%s=%s\n' "$MANIFEST_KEY" "$IMAGE_REF" \
