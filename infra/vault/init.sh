@@ -76,7 +76,7 @@ vault kv put secret/grafana \
   GRAFANA_ADMIN_USER="${GRAFANA_ADMIN_USER}" \
   GRAFANA_ADMIN_PASSWORD="${GRAFANA_ADMIN_PASSWORD}" >/dev/null
 
-DATABASE_URL="postgresql://$(uri "$POSTGRES_USER"):$(uri "$POSTGRES_PASSWORD")@${PG_HOST}:${PG_PORT}/$(uri "$POSTGRES_DB")?sslmode=require"
+DATABASE_URL="postgresql://$(uri "$POSTGRES_USER"):$(uri "$POSTGRES_PASSWORD")@${PG_HOST}:${PG_PORT}/$(uri "$POSTGRES_DB")?sslmode=no-verify"
 
 echo "[Vault] Writing application secrets..."
 vault kv put secret/incident-lifecycle-manager \
